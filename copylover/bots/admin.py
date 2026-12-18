@@ -96,15 +96,15 @@ class BrandingInline(admin.StackedInline):
 
 @admin.register(Channel)
 class ChannelAdmin(OwnerScopedAdmin):
-    list_display = ("title", "bot", "external_id", "username")
-    list_filter = ("bot__platform",)
+    list_display = ("title", "bot", "external_id", "username", "source_mode")
+    list_filter = ("bot__platform", "source_mode")
     search_fields = ("title", "external_id", "username")
     inlines = [BrandingInline]
     actions = ["sync_from_platform"]
 
     @admin.action(description="دریافت عنوان/شناسه از پلتفرم و بررسی دسترسی ربات")
     def sync_from_platform(self, request, queryset):
-        for ch in queryset.select_related("bot"):
+        for ch in queryset.select_related("bot").filter(source_mode=Channel.SourceMode.BOT):
             try:
                 info = get_client(ch.bot.platform, ch.bot.token).get_chat(ch.external_id)
             except PlatformError as e:

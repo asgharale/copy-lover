@@ -10,6 +10,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from bots.models import Bot, Channel, generate_link_code
+from controlbot.auth import user_for
 from intelligence import notify
 from intelligence.models import MessageFingerprint, PendingShare
 from intelligence.signatures import record_message
@@ -40,7 +41,8 @@ def _set(log, status, **fields):
 
 def _rule_ids(channel):
     return list(channel.outgoing_rules.filter(
-        is_active=True, destination__bot__is_active=True).values_list("id", flat=True))
+        is_active=True, destination__bot__is_active=True,
+        destination__source_mode=Channel.SourceMode.BOT).values_list("id", flat=True))
 
 
 # ---------------------------------------------------------------- incoming --
@@ -60,7 +62,7 @@ def process_update(bot_id: int, payload: dict) -> None:
     if msg is None:
         return
     if msg.chat_type == "private":
-        if not msg.is_edit:
+        if not msg.is_edit and not _handle_bale_forward(bot, msg, payload.get("message") or {}):
             _handle_private(bot, msg)
         return
 
@@ -71,24 +73,68 @@ def process_update(bot_id: int, payload: dict) -> None:
         for rid in _rule_ids(channel):
             edit_message.delay(rid, msg.to_dict())
         return
-    if not cache.add(f"upd:{channel.pk}:{msg.message_id}", 1, timeout=86400):
-        return                                          # duplicate delivery (webhook retry)
+    queue_channel_message(channel, msg)
 
-    if msg.text and channel.incoming_rules.filter(is_active=True).exists():
-        record_manual.apply_async(args=(channel.pk, msg.message_id, msg.text), countdown=10)
-    rule_ids = _rule_ids(channel)
-    if not rule_ids:
+
+def _handle_bale_forward(bot, msg, raw) -> bool:
+    origin = raw.get("forward_from_chat") or {}
+    if bot.platform != "bale" or origin.get("type") != "channel":
+        return False
+    username = str(origin.get("username") or "").lstrip("@").lower()
+    message_id = raw.get("forward_from_message_id")
+    if not username or not message_id or not origin.get("id") or raw.get("has_protected_content"):
+        return True
+    sender = str((raw.get("from") or {}).get("id", ""))
+    if not sender or sender != msg.chat_id:
+        return True
+    owner = bot.owner
+    if not owner.is_staff or not owner.is_active:
+        return True
+    if bot.notify_chat_id != sender and user_for(bot.platform, sender) != owner:
+        return True
+    channel = Channel.objects.filter(bot=bot, source_mode=Channel.SourceMode.BALE_FORWARD,
+                                     external_id__iexact=f"@{username}").first()
+    if channel:
+        msg.chat_id = str(origin["id"])
+        msg.chat_type = "channel"
+        msg.chat_username = username
+        msg.message_id = str(message_id)
+        msg.source_mode = Channel.SourceMode.BALE_FORWARD
+        queue_channel_message(channel, msg)
+    return True
+
+
+def queue_channel_message(channel, msg):
+    key = f"upd:{channel.pk}:{msg.message_id}"
+    if not cache.add(key, 1, timeout=86400):
         return
+    try:
+        if (msg.source_mode == Channel.SourceMode.BOT and msg.text
+                and channel.incoming_rules.filter(is_active=True).exists()):
+            record_manual.apply_async(args=(channel.pk, msg.message_id, msg.text), countdown=10)
+        if rule_ids := _rule_ids(channel):
+            _queue_for_rules(channel, msg, rule_ids)
+    except Exception:
+        cache.delete(key)
+        raise
 
+
+def _queue_for_rules(channel, msg, rule_ids):
     if msg.media_group_id and msg.media_type in (MediaType.PHOTO, MediaType.VIDEO):
         AlbumItem.objects.get_or_create(channel=channel, group_id=msg.media_group_id,
                                         message_id=msg.message_id, defaults={"data": msg.to_dict()})
-        if cache.add(f"album:{channel.pk}:{msg.media_group_id}", 1, timeout=60):
-            finalize_album.apply_async(args=(channel.pk, msg.media_group_id),
-                                       countdown=settings.ALBUM_WAIT_SECONDS)
+        key = f"album:{channel.pk}:{msg.media_group_id}"
+        if cache.add(key, 1, timeout=60):
+            try:
+                finalize_album.apply_async(args=(channel.pk, msg.media_group_id),
+                                           countdown=settings.ALBUM_WAIT_SECONDS)
+            except Exception:
+                cache.delete(key)
+                raise
         return
 
-    record_message(channel, msg.text)
+    if msg.source_mode == Channel.SourceMode.BOT:
+        record_message(channel, msg.text)
     data = msg.to_dict()
     for rid in rule_ids:
         analyze_message.delay(rid, data)
@@ -107,11 +153,12 @@ def finalize_album(channel_id: int, group_id: str) -> None:
     first.text = next((m.text for m in msgs if m.text), "")
     first.album = [{"media_type": str(m.media_type), "file_id": m.media_file_id,
                     "file_name": m.media_file_name} for m in msgs]
-    AlbumItem.objects.filter(pk__in=[r.pk for r in rows]).delete()
-    record_message(channel, first.text)
+    if first.source_mode == Channel.SourceMode.BOT:
+        record_message(channel, first.text)
     data = first.to_dict()
     for rid in _rule_ids(channel):
         analyze_message.delay(rid, data)
+    AlbumItem.objects.filter(pk__in=[r.pk for r in rows]).delete()
 
 
 def _handle_private(bot, msg) -> None:
@@ -169,26 +216,29 @@ def analyze_message(self, rule_id: int, msg_data: dict, force: bool = False) -> 
     if rule is None or not rule.is_active:
         return
     msg = IncomingMessage.from_dict(msg_data)
+    if msg.source_mode != rule.source.source_mode:
+        return
     if MessageLog.objects.filter(rule__destination=rule.source, dest_message_id=msg.message_id).exists():
         return                                          # our own post echoing back: avoid loops
 
     log, created = MessageLog.objects.get_or_create(
         rule=rule, source_message_id=msg.message_id,
-        defaults={"status": S.PENDING, "preview": (msg.text or "")[:400]})
+        defaults={"status": S.PENDING, "preview": (msg.text or "")[:400], "source_mode": msg.source_mode})
     if not created:
         stale = log.status == S.PENDING and log.updated_at < timezone.now() - timedelta(minutes=10)
         retrying = log.status == S.PENDING and self.request.retries > 0
         resumed = log.status == S.AWAITING and force
         if not (stale or retrying or resumed or log.status == S.FAILED):
             return                                      # already handled
-        _set(log, S.PENDING, error="")
+        _set(log, S.PENDING, error="", source_mode=msg.source_mode)
 
     ctx = Context(rule, msg, force=force)
     fp_id = None
     try:
         filters.run(ctx)
         analyze_text(ctx)
-        fp_id = dedup_step.run(ctx)
+        if msg.source_mode == Channel.SourceMode.BOT:
+            fp_id = dedup_step.run(ctx)
     except Skip as s:
         _set(log, S.SKIPPED, skip_reason=s.reason[:100], removed_lines=ctx.removed)
         return
@@ -239,7 +289,12 @@ def publish_message(self, log_id: int, msg_data: dict, text: str, fp_id: int | N
         _set(log, S.SKIPPED, skip_reason="inactive_rule_or_bot")
         _drop_fp(fp_id)
         return
-    ctx = Context(log.rule, IncomingMessage.from_dict(msg_data))
+    msg = IncomingMessage.from_dict(msg_data)
+    if msg.source_mode != log.rule.source.source_mode:
+        _set(log, S.SKIPPED, skip_reason="source_mode_changed")
+        _drop_fp(fp_id)
+        return
+    ctx = Context(log.rule, msg)
     ctx.text = text
     try:
         branding.run(ctx)
@@ -275,7 +330,7 @@ def edit_message(rule_id: int, msg_data: dict) -> None:
         return
     msg = IncomingMessage.from_dict(msg_data)
     log = MessageLog.objects.filter(rule=rule, source_message_id=msg.message_id, status=S.COPIED).first()
-    if log is None or log.is_split or not log.dest_message_id:
+    if msg.source_mode != rule.source.source_mode or log is None or log.is_split or not log.dest_message_id:
         return
     dst = rule.destination
     client = get_client(dst.bot.platform, dst.bot.token)

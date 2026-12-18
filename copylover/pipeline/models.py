@@ -11,3 +11,9 @@ class AlbumItem(models.Model):
 
     class Meta:
         unique_together = [("channel", "group_id", "message_id")]
+
+
+class TelegramReadCursor(models.Model):
+    channel = models.OneToOneField("bots.Channel", on_delete=models.CASCADE)
+    peer_id = models.BigIntegerField()
+    last_message_id = models.BigIntegerField(default=0)

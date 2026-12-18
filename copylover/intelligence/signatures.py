@@ -134,6 +134,23 @@ def _matches_pattern(line, patterns) -> bool:
     return False
 
 
+def strip_manual_signatures(channel, text):
+    lines = text.splitlines()
+    if sum(bool(line.strip()) for line in lines) <= 1:
+        return text.strip(), []
+    patterns = list(channel.signature_patterns.filter(is_active=True))
+    kept, removed = [], []
+    for line in lines:
+        cleaned = scrub_own_refs(line, channel)
+        if line.strip() and _matches_pattern(line, patterns):
+            removed.append({"line": line, "reason": "pattern"})
+        elif line != cleaned and not re.sub(r"[\W_]+", "", cleaned):
+            removed.append({"line": line, "reason": "own_ref"})
+        else:
+            kept.append(cleaned)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip(), removed
+
+
 def _known_signatures(channel) -> list[str]:
     key = f"sig:known:{channel.pk}"
     v = cache.get(key)

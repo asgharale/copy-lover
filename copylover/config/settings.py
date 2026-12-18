@@ -199,6 +199,10 @@ EMBEDDING_SEND_DIMENSIONS = os.environ.get("EMBEDDING_SEND_DIMENSIONS", "0") == 
 
 TELEGRAM_API_BASE = os.environ.get("TELEGRAM_API_BASE", "https://api.telegram.org")
 TELEGRAM_PROXY = os.environ.get("TELEGRAM_PROXY", "")    # e.g. socks5://127.0.0.1:1080
+TELEGRAM_READER_API_ID = os.environ.get("TELEGRAM_READER_API_ID", "")
+TELEGRAM_READER_API_HASH = os.environ.get("TELEGRAM_READER_API_HASH", "")
+TELEGRAM_READER_SESSION_FILE = Path(os.environ.get(
+    "TELEGRAM_READER_SESSION_FILE", BASE_DIR / ".telegram-reader.session"))
 ALBUM_WAIT_SECONDS = 4
 
 DEDUP_MIN_CHARS = 25

@@ -1,9 +1,11 @@
 import uuid
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.urls import reverse
 from core.fields import EncryptedTextField
 from core.models import TimeStampedModel
+import re
 import secrets
 
 
@@ -52,8 +54,13 @@ class Bot(TimeStampedModel):
 
 
 class Channel(TimeStampedModel):
-    """A channel on any platform where one of our bots is admin."""
+    """A channel associated with a copy bot."""
     OWNER_LOOKUP = "owner"
+
+    class SourceMode(models.TextChoices):
+        BOT = "bot", "دریافت مستقیم توسط ربات"
+        TELEGRAM_ACCOUNT = "telegram_account", "خواندن با حساب تلگرام"
+        BALE_FORWARD = "bale_forward", "ارسال پیام بازنشرشده به ربات بله"
 
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
                               related_name="channels", editable=False)   # derived from bot
@@ -62,6 +69,10 @@ class Channel(TimeStampedModel):
     external_id = models.CharField("شناسه کانال", max_length=100,
                                    help_text="شناسه عددی یا @username")
     username = models.CharField(max_length=100, blank=True)
+    source_mode = models.CharField(
+        "روش دریافت پیام", max_length=20, choices=SourceMode.choices, default=SourceMode.BOT,
+        help_text="برای حساب تلگرام و بازنشر بله، نام کاربری عمومی کانال را وارد کنید.",
+    )
 
     topic = models.CharField("موضوع کانال", max_length=200, blank=True,
                             help_text="مثلاً «اخبار ورزشی»؛ به تشخیص تبلیغ کمک می‌کند")
@@ -75,7 +86,18 @@ class Channel(TimeStampedModel):
         return f"{self.title} [{self.bot.platform}]"
 
     def clean(self):
+        super().clean()
         self.external_id = normalize_external_id(self.external_id)
+        if self.source_mode == self.SourceMode.BOT or not self.bot_id:
+            return
+        expected = Platform.TELEGRAM if self.source_mode == self.SourceMode.TELEGRAM_ACCOUNT else Platform.BALE
+        if self.bot.platform != expected:
+            raise ValidationError({"source_mode": "روش دریافت با پیام‌رسان ربات مطابقت ندارد."})
+        if not re.fullmatch(r"@[A-Za-z0-9_][A-Za-z0-9_.-]*", self.external_id):
+            raise ValidationError({"external_id": "نام کاربری عمومی کانال را وارد کنید."})
+        self.external_id = self.external_id.lower()
+        if self.pk and self.incoming_rules.exists():
+            raise ValidationError({"source_mode": "کانال مقصد باید از روش دریافت مستقیم استفاده کند."})
 
     def save(self, *args, **kwargs):
         self.external_id = normalize_external_id(self.external_id)

@@ -45,6 +45,7 @@ class IncomingMessage:
     album: list = field(default_factory=list)     # [{"media_type","file_id","file_name"}] for grouped posts
     is_edit: bool = False
     raw: dict = field(default_factory=dict)
+    source_mode: str = "bot"
 
     def to_dict(self) -> dict:
         d = {f.name: getattr(self, f.name) for f in fields(self) if f.name != "raw"}

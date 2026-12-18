@@ -57,6 +57,8 @@ class CopyRule(TimeStampedModel):
             raise ValidationError("مبدأ و مقصد نمی‌توانند یکی باشند.")
         if self.source.owner_id != self.destination.owner_id:
             raise ValidationError("هر دو کانال باید متعلق به یک کاربر باشند.")
+        if self.destination.source_mode != self.destination.SourceMode.BOT:
+            raise ValidationError("کانال دریافت عمومی فقط می‌تواند مبدأ باشد.")
         if not get_client_class(self.source.bot.platform).can_receive:
             raise ValidationError("این پلتفرم امکان دریافت پیام ندارد و فقط می‌تواند مقصد باشد.")
         if not get_client_class(self.destination.bot.platform).can_send:
@@ -112,6 +114,7 @@ class MessageLog(TimeStampedModel):
 
     rule = models.ForeignKey(CopyRule, on_delete=models.CASCADE, related_name="logs")
     source_message_id = models.CharField(max_length=50)
+    source_mode = models.CharField(max_length=20, default="bot", editable=False)
     dest_message_id = models.CharField(max_length=50, blank=True)
     status = models.CharField(max_length=10, choices=Status.choices)
     skip_reason = models.CharField("دلیل رد", max_length=100, blank=True)

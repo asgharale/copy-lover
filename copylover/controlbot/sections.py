@@ -23,10 +23,12 @@ def _own_bots(user, values, arg):
     return [(b.pk, f"{b.name} ({b.get_platform_display()})") for b in Bot.objects.filter(owner=user)]
 
 
-def _channels(user, exclude=None, receivers_only=False):
+def _channels(user, exclude=None, receivers_only=False, destinations_only=False):
     out = []
     for c in Channel.objects.filter(owner=user).select_related("bot").exclude(pk=exclude):
         if receivers_only and not get_client_class(c.bot.platform).can_receive:
+            continue
+        if destinations_only and c.source_mode != Channel.SourceMode.BOT:
             continue
         out.append((c.pk, f"{c.title} [{c.bot.get_platform_display()}]"))
     return out
@@ -37,7 +39,7 @@ def _source_channels(user, values, arg):
 
 
 def _dest_channels(user, values, arg):
-    return _channels(user, exclude=values.get("source"))
+    return _channels(user, exclude=values.get("source"), destinations_only=True)
 
 
 def _any_channel(user, values, arg):
@@ -155,6 +157,8 @@ class ChannelsSection(Section):
         "logo_position": Step("logo_position", "جای لوگو روی عکس:", kind="choice",
                               choices=Branding.LogoPosition.choices, label="جای لوگو"),
         "external_id": Step("external_id", "شناسه جدید (عدد یا @username):", parse=_ext_id, label="شناسه"),
+        "source_mode": Step("source_mode", "روش دریافت پیام از این کانال:", kind="choice",
+                            choices=Channel.SourceMode.choices, label="روش دریافت"),
     }
 
     def scope(self, user):
@@ -172,6 +176,7 @@ class ChannelsSection(Section):
         sig = (b.signature.strip() if b else "") or "—"
         slots = "، ".join(str(slot) for slot, _ in b.logo_references()) if b else ""
         return (f"📢 {o.title}\nپلتفرم: {o.bot.get_platform_display()} ({o.bot.name})\nشناسه: {o.external_id}\n"
+                f"روش دریافت: {o.get_source_mode_display()}\n"
                 f"موضوع: {o.topic or '—'}\nشمارهٔ لوگوهای ثبت‌شده: {slots or '—'}\nامضا:\n{sig}")
 
     def get_value(self, obj, field):
@@ -211,6 +216,8 @@ class ChannelsSection(Section):
             super().set_value(obj, field, value, ctx)
 
     def _sync(self, ch, overwrite_title: bool) -> str:
+        if ch.source_mode != Channel.SourceMode.BOT:
+            return "ℹ️ برای این روش دریافت، نام کاربری عمومی کانال را نگه دارید."
         try:
             info = get_client(ch.bot.platform, ch.bot.token).get_chat(ch.external_id)
         except PlatformError as e:
@@ -355,6 +362,8 @@ class LogsSection(Section):
             n = feedback.mark_wrong_removals(obj)
             return f"✅ {n} خط به‌عنوان محتوا علامت خورد." if n else "خطی برای اصلاح نبود."
         if action == "ad":
+            if obj.source_mode != Channel.SourceMode.BOT:
+                return "یادگیری تبلیغ برای این روش دریافت غیرفعال است."
             try:
                 ok = feedback.mark_ad(obj)
             except AITransientError:

@@ -16,6 +16,8 @@ def mark_wrong_removals(log) -> int:
 
 
 def mark_ad(log) -> bool:
+    if log.source_mode != "bot":
+        return False
     text = (log.preview or "").strip()
     if len(text) < 20:
         return False

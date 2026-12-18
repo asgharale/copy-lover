@@ -64,6 +64,8 @@ def run(ctx):
     for kw in [*BUILTIN_KEYWORDS, *custom]:
         if _contains(norm, kw):
             raise Skip(f"ad_keyword:{kw}"[:100])
+    if ctx.msg.source_mode != "bot":
+        return
 
     has_link = bool(_JOIN_LINK.search(ctx.text))
     signals = len(_SIGNALS.findall(norm)) + int(has_link) + int(bool(_foreign_mentions(ctx)))
