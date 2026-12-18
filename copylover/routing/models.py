@@ -59,7 +59,8 @@ class CopyRule(TimeStampedModel):
             raise ValidationError("هر دو کانال باید متعلق به یک کاربر باشند.")
         if self.destination.source_mode != self.destination.SourceMode.BOT:
             raise ValidationError("کانال دریافت عمومی فقط می‌تواند مبدأ باشد.")
-        if not get_client_class(self.source.bot.platform).can_receive:
+        if (self.source.source_mode == self.source.SourceMode.BOT
+                and not get_client_class(self.source.bot.platform).can_receive):
             raise ValidationError("این پلتفرم امکان دریافت پیام ندارد و فقط می‌تواند مقصد باشد.")
         if not get_client_class(self.destination.bot.platform).can_send:
             raise ValidationError("این پلتفرم امکان ارسال پیام ندارد.")

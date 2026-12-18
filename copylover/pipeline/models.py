@@ -20,9 +20,9 @@ class TelegramReadCursor(models.Model):
     watch_started_at = models.DateTimeField(null=True)
 
 
-class BaleReadCursor(models.Model):
+class PublicReadCursor(models.Model):
     channel = models.OneToOneField("bots.Channel", on_delete=models.CASCADE)
-    peer_id = models.CharField(max_length=32)
+    peer_id = models.CharField(max_length=100)
     watch_started_at = models.DateTimeField()
     last_post_at = models.DateTimeField()
     last_post_ids = models.JSONField(default=list)

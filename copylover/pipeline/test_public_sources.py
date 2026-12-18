@@ -13,10 +13,12 @@ from django.utils import timezone
 from accounts.models import ChatIdentity
 from bots.models import Bot, Channel
 from pipeline.management.commands.watch_bale_channels import poll_channel as poll_bale
+from pipeline.management.commands.watch_eitaa_channels import poll_channel as poll_eitaa
 from pipeline.management.commands.watch_telegram_channels import poll_channel as poll_telegram
 from pipeline.models import TelegramReadCursor
 from pipeline.tasks import analyze_message, process_update, publish_message
 from platforms.bale.public_preview import parse_preview
+from platforms.eitaa.public_preview import parse_preview as parse_eitaa
 from platforms.base import IncomingMessage, MediaType, PlatformError, SentMessage
 from routing.models import CopyRule, MessageLog
 
@@ -218,3 +220,64 @@ class PublicSourceTests(TestCase):
 
         download.assert_called_once_with(message.media_file_id)
         bot_api.send_media.assert_called_once_with("-1001", MediaType.PHOTO, b"test photo", "Caption", filename=None)
+
+    def test_eitaa_checks_only_enabled_sources_and_queues_new_posts_once(self):
+        bot = Bot.objects.create(owner=self.bale_bot.owner, platform="eitaa", name="Eitaa", token="test")
+        channel = Channel(bot=bot, title="Eitaa news", external_id="@news",
+                          source_mode=Channel.SourceMode.EITAA_PUBLIC)
+        channel.clean()
+        channel.save()
+        rule = CopyRule(source=channel, destination=self.bale_rule.destination)
+        rule.clean()
+        rule.save()
+        client = Mock()
+        with patch("pipeline.management.commands.watch_eitaa_channels.read_preview") as read:
+            poll_eitaa(client, channel)
+            read.assert_not_called()
+        channel.set_watching(True)
+        channel.refresh_from_db()
+        started = channel.watch_started_at
+        older, newer = started - timedelta(seconds=1), started + timedelta(seconds=1)
+        posts = [
+            (date, IncomingMessage("eitaa", "news", "channel", rid, text="News",
+                                   source_mode="eitaa_public", published_at=date.isoformat()))
+            for date, rid in ((older, "41"), (newer, "42"))
+        ]
+        with (patch("pipeline.management.commands.watch_eitaa_channels.read_preview",
+                    return_value=("news", posts)) as read,
+              patch("pipeline.tasks.analyze_message.delay") as enqueue):
+            poll_eitaa(client, channel)
+            poll_eitaa(client, channel)
+            read.assert_called_with(client, "@news", since=started)
+            enqueue.assert_called_once()
+            rule_id, queued = enqueue.call_args.args
+        self.assertEqual((rule_id, queued["message_id"]), (rule.pk, "42"))
+        channel.set_watching(False)
+        with patch("pipeline.tasks.publish_message.delay") as publish:
+            analyze_message(rule.pk, queued)
+            publish.assert_not_called()
+
+    def test_eitaa_preview_preserves_public_photos_and_links_to_app_only_media(self):
+        html = """
+        <section class="etme_channel_history">
+          <div class="etme_widget_message" data-post="news/41">
+            <a class="etme_widget_message_date"><time datetime="2026-12-18T10:00:00+00:00"></time></a>
+            <div class="etme_widget_message_text">Old</div>
+          </div>
+          <div class="etme_widget_message" data-post="news/42">
+            <a class="etme_widget_message_date"><time datetime="2026-12-18T10:01:00+00:00"></time></a>
+            <div class="etme_widget_message_text">Photo<br>Caption</div>
+            <a class="etme_widget_message_photo_wrap" style="background-image: url('/download_abc?token=test')"></a>
+          </div>
+          <div class="etme_widget_message" data-post="news/43">
+            <a class="etme_widget_message_date"><time datetime="2026-12-18T10:02:00+00:00"></time></a>
+            <div class="message_media_not_supported"></div>
+          </div>
+        </section>"""
+        peer, all_posts = parse_eitaa(html, "news")
+        self.assertEqual(peer, "news")
+        _, posts = parse_eitaa(html, "news", since=all_posts[0][0])
+        photo, app_only = [message for _, message in posts]
+        self.assertEqual(photo.text, "Photo\nCaption")
+        self.assertEqual(photo.media_file_id, "https://eitaa.com/download_abc?token=test")
+        self.assertEqual(app_only.text, "https://eitaa.com/news/43")

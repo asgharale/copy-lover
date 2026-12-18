@@ -63,8 +63,15 @@ class Channel(TimeStampedModel):
         TELEGRAM_ACCOUNT = "telegram_account", "خواندن با حساب تلگرام"
         BALE_FORWARD = "bale_forward", "ارسال پیام بازنشرشده به ربات بله"
         BALE_PUBLIC = "bale_public", "پیش‌نمایش عمومی بله"
+        EITAA_PUBLIC = "eitaa_public", "پیش‌نمایش عمومی ایتا"
 
-    AUTOMATIC_SOURCES = (SourceMode.TELEGRAM_ACCOUNT, SourceMode.BALE_PUBLIC)
+    AUTOMATIC_SOURCES = (SourceMode.TELEGRAM_ACCOUNT, SourceMode.BALE_PUBLIC, SourceMode.EITAA_PUBLIC)
+    SOURCE_PLATFORMS = {
+        SourceMode.TELEGRAM_ACCOUNT: Platform.TELEGRAM,
+        SourceMode.BALE_FORWARD: Platform.BALE,
+        SourceMode.BALE_PUBLIC: Platform.BALE,
+        SourceMode.EITAA_PUBLIC: Platform.EITAA,
+    }
 
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
                               related_name="channels", editable=False)   # derived from bot
@@ -95,8 +102,7 @@ class Channel(TimeStampedModel):
         self.external_id = normalize_external_id(self.external_id)
         if self.source_mode == self.SourceMode.BOT or not self.bot_id:
             return
-        expected = Platform.TELEGRAM if self.source_mode == self.SourceMode.TELEGRAM_ACCOUNT else Platform.BALE
-        if self.bot.platform != expected:
+        if self.bot.platform != self.SOURCE_PLATFORMS.get(self.source_mode):
             raise ValidationError({"source_mode": "روش دریافت با پیام‌رسان ربات مطابقت ندارد."})
         pattern = r"@[A-Za-z0-9_]+" if self.source_mode in self.AUTOMATIC_SOURCES else r"@[A-Za-z0-9_][A-Za-z0-9_.-]*"
         if not re.fullmatch(pattern, self.external_id):

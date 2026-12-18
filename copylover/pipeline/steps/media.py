@@ -38,11 +38,12 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
     branding = getattr(dst, "branding", None)
     account_source = ctx.msg.source_mode == src.SourceMode.TELEGRAM_ACCOUNT
     bale_preview = ctx.msg.source_mode == src.SourceMode.BALE_PUBLIC
+    eitaa_preview = ctx.msg.source_mode == src.SourceMode.EITAA_PUBLIC
     is_photo = media_type == MediaType.PHOTO
     wants_logo = bool(is_photo and branding and branding.apply_logo and branding.logo)
     source_branding = getattr(src, "branding", None) if is_photo and not account_source else None
     references = list(source_branding.logo_references()) if source_branding else []
-    same_bot = not (account_source or bale_preview) and src.bot_id == dst.bot_id
+    same_bot = not (account_source or bale_preview or eitaa_preview) and src.bot_id == dst.bot_id
     if same_bot and not (wants_logo or references):
         return file_id
     try:
@@ -52,6 +53,10 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
             data = async_to_sync(download_media)(src.external_id, ctx.msg.chat_id, file_id)
         elif bale_preview:
             from platforms.bale.public_preview import download_media
+
+            data = download_media(file_id)
+        elif eitaa_preview:
+            from platforms.eitaa.public_preview import download_media
 
             data = download_media(file_id)
         else:

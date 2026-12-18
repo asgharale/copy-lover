@@ -26,7 +26,8 @@ def _own_bots(user, values, arg):
 def _channels(user, exclude=None, receivers_only=False, destinations_only=False):
     out = []
     for c in Channel.objects.filter(owner=user).select_related("bot").exclude(pk=exclude):
-        if receivers_only and not get_client_class(c.bot.platform).can_receive:
+        if (receivers_only and c.source_mode == Channel.SourceMode.BOT
+                and not get_client_class(c.bot.platform).can_receive):
             continue
         if destinations_only and c.source_mode != Channel.SourceMode.BOT:
             continue

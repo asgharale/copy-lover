@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from platforms.base import IncomingMessage, MediaType, PlatformError
+from platforms.public_http import fetch_public
 
 _CHUNK = re.compile(r"<script\b[^>]*>\s*self\.__next_f\.push\((.*?)\)</script>", re.S)
 _HEADER = re.compile(rb"([0-9a-f]*):")
@@ -121,31 +122,11 @@ def parse_preview(html, handle, since=None):
         raise PlatformError("Bale changed the format of its public channel preview.", code=502) from error
 
 
-def _fetch(client, url, max_bytes, content_prefix):
-    try:
-        with client.stream("GET", url, follow_redirects=False) as response:
-            response.raise_for_status()
-            if not response.headers.get("content-type", "").lower().startswith(content_prefix):
-                raise PlatformError("Unexpected content from the Bale public preview.", code=502)
-            data = bytearray()
-            for block in response.iter_bytes():
-                data.extend(block)
-                if len(data) > max_bytes:
-                    raise PlatformError("Bale public content exceeds the download limit.", code=413)
-            return bytes(data)
-    except httpx.HTTPStatusError as error:
-        retry = error.response.headers.get("retry-after", "")
-        raise PlatformError("The Bale public preview request failed.", code=error.response.status_code,
-                            retry_after=int(retry) if retry.isdecimal() else None) from None
-    except httpx.HTTPError:
-        raise PlatformError("Could not reach the Bale public preview.") from None
-
-
 def read_preview(client, username, since=None):
     handle = username.lstrip("@").lower()
     if not _HANDLE.fullmatch(handle) or handle == "peer":
         raise PlatformError("Enter a public Bale channel username.", code=400)
-    html = _fetch(client, f"https://ble.ir/s/{handle}", 4 * 1024 * 1024, ("text/html",))
+    html = fetch_public(client, f"https://ble.ir/s/{handle}", 4 * 1024 * 1024, ("text/html",), "Bale")
     return parse_preview(html.decode("utf-8", errors="replace"), handle, since)
 
 
@@ -153,5 +134,5 @@ def download_media(url):
     if not _media_url(url):
         raise PlatformError("The media is not hosted on Bale’s public file service.", code=400)
     with httpx.Client(timeout=30, trust_env=False) as client:
-        return _fetch(client, url, 50 * 1024 * 1024,
-                      ("image/", "video/", "audio/", "application/"))
+        return fetch_public(client, url, 50 * 1024 * 1024,
+                      ("image/", "video/", "audio/", "application/"), "Bale")

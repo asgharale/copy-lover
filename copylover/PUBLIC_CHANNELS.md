@@ -2,7 +2,7 @@
 
 Run `python manage.py migrate` before setting up these sources. Set the source channel's **روش دریافت پیام** setting in Django admin or the channel menu. Use its public `@username` and create a copy rule pointing to a channel where your destination bot can publish. Use sources that allow you to republish their posts.
 
-For the Telegram account reader and Bale public preview, select **شروع پایش عمومی از همین حالا** in the Django Channels list, or turn on **پایش عمومی** in the control bot. Only posts published after you start watching are eligible. Stopping and restarting sets a new cutoff. Existing automatic sources also need to be enabled after applying the migration.
+For the Telegram account reader and the Bale and Eitaa public previews, select **شروع پایش عمومی از همین حالا** in the Django Channels list, or turn on **پایش عمومی** in the control bot. Only posts published after you start watching are eligible. Stopping and restarting sets a new cutoff.
 
 ## Telegram account reader
 
@@ -24,5 +24,11 @@ The preview works without a Bale account. It includes a limited window of recent
 Select **ارسال پیام بازنشرشده به ربات بله** for the source and make sure the copy bot is receiving updates through its webhook or polling. From your verified Bale account, use Bale’s **Forward** action to send a public channel post directly to that bot. The existing `/link` pairing also works. Bale must include the original public channel username and message ID in the forward.
 
 Each forward starts a copy attempt for that specific post. [Bale Bot API](https://docs.bale.ai/)
+
+## Eitaa public preview
+
+Choose **پیش‌نمایش عمومی ایتا**, enter the channel’s public username, create a copy rule, and start watching. Run `python manage.py watch_eitaa_channels` with the existing Celery workers, or add `--once` to check enabled sources once.
+
+The watcher reads the recent window at `https://eitaa.com/<username>`. It copies text and attachments served by the preview and includes a link for media that Eitaa opens in the app. A busy channel can publish more posts between checks than the preview shows.
 
 Public sources use the original post ID to avoid duplicate copies. They apply configured signature patterns and ad keywords locally.
