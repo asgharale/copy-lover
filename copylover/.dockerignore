@@ -1,0 +1,12 @@
+.git
+.github
+.env*
+.venv
+**/__pycache__
+*.py[cod]
+**/*.session*
+db.sqlite3
+media
+staticfiles
+state
+reader

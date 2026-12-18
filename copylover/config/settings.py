@@ -30,12 +30,15 @@ SECRET_KEY = os.environ.get("SECRET_KEY", "django-insecure-copylover-development
 DEBUG = os.environ.get("DEBUG", "1") == "1"
 
 ALLOWED_HOSTS = [host.strip() for host in os.environ.get("ALLOWED_HOSTS", "").split(",") if host.strip()]
+if os.environ.get("DJANGO_TRUST_PROXY_HTTPS") == "1":
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = os.environ.get("DJANGO_SECURE_COOKIES") == "1"
 
 
 # Application definition
 
 INSTALLED_APPS = [
-    'django.contrib.admin',
+    "config.admin.CopyloverAdminConfig",
     'django.contrib.auth',
     'django.contrib.contenttypes',
     'django.contrib.sessions',
@@ -69,7 +72,7 @@ ROOT_URLCONF = 'config.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [],
+        'DIRS': [BASE_DIR / "templates"],
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
@@ -126,10 +129,13 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = BASE_DIR / "staticfiles"
+STATICFILES_DIRS = [BASE_DIR / "static"]
 
 
 AUTH_USER_MODEL = "accounts.User"
 LANGUAGE_CODE = "fa"
+LANGUAGES = [("fa", "فارسی")]
 TIME_ZONE = "Asia/Tehran"
 
 USE_REDIS = os.environ.get("USE_REDIS", "1") == "1"      # 0 = no Redis (cache -> memory, no locks)

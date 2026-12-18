@@ -1,0 +1,27 @@
+.copylover-shortcuts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: 0.75rem;
+    margin-block-end: 1.5rem;
+}
+
+.copylover-shortcuts a {
+    display: grid;
+    align-content: start;
+    gap: 0.5rem;
+    padding: 1rem;
+    border: 1px solid var(--hairline-color);
+    border-block-start: 3px solid var(--primary);
+    border-radius: 0.5rem;
+    background: var(--darkened-bg);
+}
+
+.copylover-shortcuts a:hover,
+.copylover-shortcuts a:focus-visible {
+    border-color: var(--link-fg);
+}
+
+.copylover-shortcuts span {
+    color: var(--body-quiet-color);
+    line-height: 1.6;
+}

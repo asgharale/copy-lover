@@ -1,0 +1,21 @@
+{% extends "admin/index.html" %}
+{% load static %}
+
+{% block extrastyle %}
+{{ block.super }}
+<link rel="stylesheet" href="{% static 'admin/copylover.css' %}">
+{% endblock %}
+
+{% block content %}
+{% if copylover_shortcuts %}
+<nav class="copylover-shortcuts" aria-label="دسترسی سریع">
+  {% for title, hint, url in copylover_shortcuts %}
+  <a href="{{ url }}">
+    <strong>{{ title }}</strong>
+    <span>{{ hint }}</span>
+  </a>
+  {% endfor %}
+</nav>
+{% endif %}
+{{ block.super }}
+{% endblock %}
