@@ -17,3 +17,12 @@ class TelegramReadCursor(models.Model):
     channel = models.OneToOneField("bots.Channel", on_delete=models.CASCADE)
     peer_id = models.BigIntegerField()
     last_message_id = models.BigIntegerField(default=0)
+    watch_started_at = models.DateTimeField(null=True)
+
+
+class BaleReadCursor(models.Model):
+    channel = models.OneToOneField("bots.Channel", on_delete=models.CASCADE)
+    peer_id = models.CharField(max_length=32)
+    watch_started_at = models.DateTimeField()
+    last_post_at = models.DateTimeField()
+    last_post_ids = models.JSONField(default=list)

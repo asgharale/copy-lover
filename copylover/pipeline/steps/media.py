@@ -37,11 +37,12 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
     src, dst = rule.source, rule.destination
     branding = getattr(dst, "branding", None)
     account_source = ctx.msg.source_mode == src.SourceMode.TELEGRAM_ACCOUNT
+    bale_preview = ctx.msg.source_mode == src.SourceMode.BALE_PUBLIC
     is_photo = media_type == MediaType.PHOTO
     wants_logo = bool(is_photo and branding and branding.apply_logo and branding.logo)
     source_branding = getattr(src, "branding", None) if is_photo and not account_source else None
     references = list(source_branding.logo_references()) if source_branding else []
-    same_bot = not account_source and src.bot_id == dst.bot_id
+    same_bot = not (account_source or bale_preview) and src.bot_id == dst.bot_id
     if same_bot and not (wants_logo or references):
         return file_id
     try:
@@ -49,6 +50,10 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
             from platforms.telegram.account import download_media
 
             data = async_to_sync(download_media)(src.external_id, ctx.msg.chat_id, file_id)
+        elif bale_preview:
+            from platforms.bale.public_preview import download_media
+
+            data = download_media(file_id)
         else:
             src_client = dest_client if same_bot else get_client(src.bot.platform, src.bot.token)
             data = src_client.download_file(file_id)

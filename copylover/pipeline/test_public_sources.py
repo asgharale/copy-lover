@@ -1,3 +1,5 @@
+from datetime import timedelta
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -10,9 +12,11 @@ from django.utils import timezone
 
 from accounts.models import ChatIdentity
 from bots.models import Bot, Channel
-from pipeline.management.commands.watch_telegram_channels import poll_channel
+from pipeline.management.commands.watch_bale_channels import poll_channel as poll_bale
+from pipeline.management.commands.watch_telegram_channels import poll_channel as poll_telegram
 from pipeline.models import TelegramReadCursor
 from pipeline.tasks import analyze_message, process_update, publish_message
+from platforms.bale.public_preview import parse_preview
 from platforms.base import IncomingMessage, MediaType, PlatformError, SentMessage
 from routing.models import CopyRule, MessageLog
 
@@ -36,6 +40,11 @@ class PublicSourceTests(TestCase):
     def setUp(self):
         cache.clear()
 
+    def start_telegram(self):
+        self.telegram_source.set_watching(True)
+        self.telegram_source.refresh_from_db()
+        return self.telegram_source.watch_started_at
+
     def test_bale_forward_uses_original_post_only_from_the_verified_owner(self):
         payload = {"message": {
             "chat": {"id": 66, "type": "private"},
@@ -58,23 +67,26 @@ class PublicSourceTests(TestCase):
         self.assertEqual((data["chat_id"], data["message_id"], data["source_mode"]),
                          ("-123", "9", Channel.SourceMode.BALE_FORWARD))
 
-    def test_telegram_skips_backlog_and_ignores_protected_posts(self):
+    def test_telegram_only_checks_requested_sources_and_skips_older_and_protected_posts(self):
         peer = SimpleNamespace(id=12, broadcast=True, left=False, username="tg_news", noforwards=False)
-        client = Mock(get_entity=AsyncMock(return_value=peer),
-                      get_messages=AsyncMock(return_value=[SimpleNamespace(id=7)]))
-        post = SimpleNamespace(id=8, peer_id=SimpleNamespace(channel_id=12), media=None, message="Public post")
-        protected = SimpleNamespace(id=9, media=None, noforwards=True)
+        client = Mock(get_entity=AsyncMock(return_value=peer))
+        async_to_sync(poll_telegram)(client, self.telegram_source)
+        client.get_entity.assert_not_awaited()
+        started = self.start_telegram()
+        old_post = SimpleNamespace(id=7, date=started - timedelta(seconds=1))
+        post = SimpleNamespace(id=8, date=started + timedelta(seconds=1),
+                               peer_id=SimpleNamespace(channel_id=12), media=None, message="Public post")
+        protected = SimpleNamespace(id=9, date=started + timedelta(seconds=2), media=None, noforwards=True)
 
         async def new_posts(*args, **kwargs):
+            yield old_post
             yield post
             yield protected
 
         client.iter_messages.side_effect = new_posts
         with patch("pipeline.tasks.analyze_message.delay") as enqueue:
-            async_to_sync(poll_channel)(client, self.telegram_source)
-            enqueue.assert_not_called()
-            async_to_sync(poll_channel)(client, self.telegram_source)
-            client.iter_messages.assert_called_once_with(peer, min_id=7, reverse=True, limit=100)
+            async_to_sync(poll_telegram)(client, self.telegram_source)
+            client.iter_messages.assert_called_once_with(peer, offset_date=started, reverse=True, limit=100)
             enqueue.assert_called_once()
             rule_id, data = enqueue.call_args.args
 
@@ -84,13 +96,15 @@ class PublicSourceTests(TestCase):
 
         peer.left = True
         with self.assertRaises(PlatformError):
-            async_to_sync(poll_channel)(client, self.telegram_source)
+            async_to_sync(poll_telegram)(client, self.telegram_source)
 
     def test_public_sources_bypass_llm_and_embedding_analysis(self):
+        started = self.start_telegram()
         message = IncomingMessage(
             "telegram", "12", "channel", "10",
             text="A public channel post with enough text for embedding.\nAnother line to check.",
             source_mode=Channel.SourceMode.TELEGRAM_ACCOUNT,
+            watch_started_at=started.isoformat(), published_at=(started + timedelta(seconds=1)).isoformat(),
         )
         with (patch("pipeline.tasks.dedup_step.run") as dedup,
               patch("pipeline.context.Context.get_fp") as get_fp,
@@ -103,10 +117,12 @@ class PublicSourceTests(TestCase):
             publish.assert_called_once()
 
     def test_telegram_media_downloads_through_the_account_and_sends_through_the_bot(self):
+        started = self.start_telegram()
         message = IncomingMessage(
             "telegram", "12", "channel", "10",
             text="Caption", media_type=MediaType.PHOTO, media_file_id="10",
             source_mode=Channel.SourceMode.TELEGRAM_ACCOUNT,
+            watch_started_at=started.isoformat(), published_at=(started + timedelta(seconds=1)).isoformat(),
         )
         log = MessageLog.objects.create(rule=self.telegram_rule, source_message_id=message.message_id,
                                         status=MessageLog.Status.PENDING, source_mode=message.source_mode)
@@ -120,3 +136,85 @@ class PublicSourceTests(TestCase):
         bot_api.send_media.assert_called_once_with("-1001", MediaType.PHOTO, b"test photo", "Caption", filename=None)
         log.refresh_from_db()
         self.assertEqual(log.dest_message_id, "35")
+
+    def test_bale_watcher_starts_on_request_and_drops_posts_from_stopped_watch(self):
+        channel = self.bale_source
+        channel.source_mode = Channel.SourceMode.BALE_PUBLIC
+        channel.save(update_fields=["source_mode"])
+        client = Mock()
+        with patch("pipeline.management.commands.watch_bale_channels.read_preview") as read:
+            poll_bale(client, channel)
+            read.assert_not_called()
+
+        channel.set_watching(True)
+        channel.refresh_from_db()
+        started = channel.watch_started_at
+        before, after = started - timedelta(seconds=1), started + timedelta(seconds=1)
+        posts = [
+            (date, IncomingMessage("bale", "12", "channel", rid, text="Public post",
+                                   source_mode=channel.source_mode, published_at=date.isoformat()))
+            for date, rid in ((before, "19"), (after, "20"), (after, "21"))
+        ]
+        with (patch("pipeline.management.commands.watch_bale_channels.read_preview", return_value=("12", posts)),
+              patch("pipeline.tasks.analyze_message.delay") as enqueue):
+            poll_bale(client, channel)
+            poll_bale(client, channel)
+            self.assertEqual([call.args[1]["message_id"] for call in enqueue.call_args_list], ["20", "21"])
+            queued = enqueue.call_args.args[1]
+
+        channel.set_watching(False)
+        with patch("pipeline.tasks.publish_message.delay") as publish:
+            analyze_message(self.bale_rule.pk, queued)
+            publish.assert_not_called()
+
+        with patch("bots.models.timezone.now", return_value=started + timedelta(seconds=2)):
+            channel.set_watching(True)
+        with (patch("pipeline.management.commands.watch_bale_channels.read_preview", return_value=("12", posts)),
+              patch("pipeline.tasks.analyze_message.delay") as enqueue):
+            poll_bale(client, channel)
+            enqueue.assert_not_called()
+
+    def test_bale_preview_parses_public_post_ids_timestamps_and_media(self):
+        body = "متن آزمایشی"
+        preview = {
+            "group": {"nick": "bale_news", "isChannel": True, "isPrivate": False, "peer": {"id": 12}},
+            "messages": [
+                {"rid": "1111111111111111111", "date": 1795440796304, "type": "TEXT",
+                 "message": {"textMessage": {"text": "$7"}}},
+                {"rid": "42", "date": 1795440797304, "type": "PHOTO",
+                 "message": {"documentMessage": {"url": "https://file-cdn4.ble.ir/proxy_download/photo",
+                                                  "caption": {"text": "Caption"}}}},
+            ],
+        }
+        data = f':HL["style"]\n7:T{len(body.encode("utf-8")):x},{body}8:{json.dumps(preview)}\n'
+        html = f"<script>self.__next_f.push({json.dumps([1, data])})</script>"
+        peer, entries = parse_preview(html, "bale_news")
+        self.assertEqual(peer, "12")
+        self.assertEqual(entries[0][1].message_id, "1111111111111111111")
+        self.assertEqual(entries[0][1].text, body)
+        self.assertEqual(entries[1][1].media_type, MediaType.PHOTO)
+        self.assertEqual(entries[1][1].text, "Caption")
+        self.assertEqual(len(parse_preview(html, "bale_news", since=entries[0][0])[1]), 1)
+
+    def test_bale_preview_media_uses_public_download_even_with_the_same_copy_bot(self):
+        channel = self.bale_source
+        channel.source_mode = Channel.SourceMode.BALE_PUBLIC
+        channel.save(update_fields=["source_mode"])
+        channel.set_watching(True)
+        channel.refresh_from_db()
+        started = channel.watch_started_at
+        message = IncomingMessage(
+            "bale", "12", "channel", "42", text="Caption", media_type=MediaType.PHOTO,
+            media_file_id="https://file-cdn4.ble.ir/proxy_download/photo",
+            source_mode=channel.source_mode, watch_started_at=started.isoformat(),
+            published_at=(started + timedelta(seconds=1)).isoformat(),
+        )
+        log = MessageLog.objects.create(rule=self.bale_rule, source_message_id=message.message_id,
+                                        status=MessageLog.Status.PENDING, source_mode=message.source_mode)
+        bot_api = Mock(caption_limit=1024, send_media=Mock(return_value=SentMessage("35")))
+        with (patch("platforms.bale.public_preview.download_media", return_value=b"test photo") as download,
+              patch("pipeline.steps.publish.get_client", return_value=bot_api)):
+            publish_message(log.pk, message.to_dict(), message.text)
+
+        download.assert_called_once_with(message.media_file_id)
+        bot_api.send_media.assert_called_once_with("-1001", MediaType.PHOTO, b"test photo", "Caption", filename=None)

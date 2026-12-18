@@ -3,6 +3,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.urls import reverse
+from django.utils import timezone
 from core.fields import EncryptedTextField
 from core.models import TimeStampedModel
 import re
@@ -61,6 +62,9 @@ class Channel(TimeStampedModel):
         BOT = "bot", "دریافت مستقیم توسط ربات"
         TELEGRAM_ACCOUNT = "telegram_account", "خواندن با حساب تلگرام"
         BALE_FORWARD = "bale_forward", "ارسال پیام بازنشرشده به ربات بله"
+        BALE_PUBLIC = "bale_public", "پیش‌نمایش عمومی بله"
+
+    AUTOMATIC_SOURCES = (SourceMode.TELEGRAM_ACCOUNT, SourceMode.BALE_PUBLIC)
 
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
                               related_name="channels", editable=False)   # derived from bot
@@ -71,8 +75,9 @@ class Channel(TimeStampedModel):
     username = models.CharField(max_length=100, blank=True)
     source_mode = models.CharField(
         "روش دریافت پیام", max_length=20, choices=SourceMode.choices, default=SourceMode.BOT,
-        help_text="برای حساب تلگرام و بازنشر بله، نام کاربری عمومی کانال را وارد کنید.",
+        help_text="برای روش‌های دریافت عمومی، نام کاربری عمومی کانال را وارد کنید.",
     )
+    watch_started_at = models.DateTimeField("شروع پایش عمومی", null=True, blank=True, editable=False)
 
     topic = models.CharField("موضوع کانال", max_length=200, blank=True,
                             help_text="مثلاً «اخبار ورزشی»؛ به تشخیص تبلیغ کمک می‌کند")
@@ -93,7 +98,8 @@ class Channel(TimeStampedModel):
         expected = Platform.TELEGRAM if self.source_mode == self.SourceMode.TELEGRAM_ACCOUNT else Platform.BALE
         if self.bot.platform != expected:
             raise ValidationError({"source_mode": "روش دریافت با پیام‌رسان ربات مطابقت ندارد."})
-        if not re.fullmatch(r"@[A-Za-z0-9_][A-Za-z0-9_.-]*", self.external_id):
+        pattern = r"@[A-Za-z0-9_]+" if self.source_mode in self.AUTOMATIC_SOURCES else r"@[A-Za-z0-9_][A-Za-z0-9_.-]*"
+        if not re.fullmatch(pattern, self.external_id):
             raise ValidationError({"external_id": "نام کاربری عمومی کانال را وارد کنید."})
         self.external_id = self.external_id.lower()
         if self.pk and self.incoming_rules.exists():
@@ -102,7 +108,24 @@ class Channel(TimeStampedModel):
     def save(self, *args, **kwargs):
         self.external_id = normalize_external_id(self.external_id)
         self.owner_id = self.bot.owner_id
+        if self.pk and self.watch_started_at:
+            updated = kwargs.get("update_fields")
+            fields = ("source_mode", "external_id", "bot_id")
+            if updated is not None:
+                fields = tuple(field for field in fields if field in updated or field.removesuffix("_id") in updated)
+            previous = type(self).objects.filter(pk=self.pk).values(*fields).first() if fields else None
+            if previous and any(value != getattr(self, field) for field, value in previous.items()):
+                self.watch_started_at = None
+                if updated is not None:
+                    kwargs["update_fields"] = {*updated, "watch_started_at"}
         super().save(*args, **kwargs)
+
+    def set_watching(self, start):
+        if self.source_mode not in self.AUTOMATIC_SOURCES:
+            return False
+        return bool(type(self).objects.filter(
+            pk=self.pk, source_mode=self.source_mode, external_id=self.external_id, watch_started_at__isnull=start,
+        ).update(watch_started_at=timezone.now() if start else None))
 
 
 class Branding(TimeStampedModel):

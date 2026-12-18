@@ -100,7 +100,18 @@ class ChannelAdmin(OwnerScopedAdmin):
     list_filter = ("bot__platform", "source_mode")
     search_fields = ("title", "external_id", "username")
     inlines = [BrandingInline]
-    actions = ["sync_from_platform"]
+    readonly_fields = ("watch_started_at",)
+    actions = ["sync_from_platform", "start_watching", "stop_watching"]
+
+    @admin.action(permissions=["change"], description="شروع پایش عمومی از همین حالا")
+    def start_watching(self, request, queryset):
+        changed = sum(channel.set_watching(True) for channel in queryset)
+        self.message_user(request, f"پایش {changed} کانال آغاز شد.")
+
+    @admin.action(permissions=["change"], description="توقف پایش عمومی")
+    def stop_watching(self, request, queryset):
+        changed = sum(channel.set_watching(False) for channel in queryset)
+        self.message_user(request, f"پایش {changed} کانال متوقف شد.")
 
     @admin.action(description="دریافت عنوان/شناسه از پلتفرم و بررسی دسترسی ربات")
     def sync_from_platform(self, request, queryset):

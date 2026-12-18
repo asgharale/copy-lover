@@ -46,6 +46,8 @@ class IncomingMessage:
     is_edit: bool = False
     raw: dict = field(default_factory=dict)
     source_mode: str = "bot"
+    watch_started_at: str | None = None
+    published_at: str | None = None
 
     def to_dict(self) -> dict:
         d = {f.name: getattr(self, f.name) for f in fields(self) if f.name != "raw"}

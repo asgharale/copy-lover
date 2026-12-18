@@ -22,7 +22,7 @@ from routing.models import CopyRule, MessageLog
 from .context import Awaiting, Context, Skip
 from .models import AlbumItem
 from .runner import analyze_text
-from .services import find_channel
+from .services import current_source, find_channel
 from .steps import branding, filters
 from .steps import dedup as dedup_step
 from .steps.publish import publish
@@ -149,6 +149,12 @@ def finalize_album(channel_id: int, group_id: str) -> None:
         return
     rows.sort(key=lambda r: int(r.message_id) if r.message_id.isdigit() else 0)
     msgs = [IncomingMessage.from_dict(r.data) for r in rows]
+    if channel.source_mode in Channel.AUTOMATIC_SOURCES:
+        stamp = channel.watch_started_at.isoformat() if channel.watch_started_at else None
+        msgs = [m for m in msgs if stamp is not None and m.watch_started_at == stamp]
+        if not msgs:
+            AlbumItem.objects.filter(pk__in=[r.pk for r in rows]).delete()
+            return
     first = msgs[0]
     first.text = next((m.text for m in msgs if m.text), "")
     first.album = [{"media_type": str(m.media_type), "file_id": m.media_file_id,
@@ -216,7 +222,7 @@ def analyze_message(self, rule_id: int, msg_data: dict, force: bool = False) -> 
     if rule is None or not rule.is_active:
         return
     msg = IncomingMessage.from_dict(msg_data)
-    if msg.source_mode != rule.source.source_mode:
+    if not current_source(rule, msg):
         return
     if MessageLog.objects.filter(rule__destination=rule.source, dest_message_id=msg.message_id).exists():
         return                                          # our own post echoing back: avoid loops
@@ -290,7 +296,7 @@ def publish_message(self, log_id: int, msg_data: dict, text: str, fp_id: int | N
         _drop_fp(fp_id)
         return
     msg = IncomingMessage.from_dict(msg_data)
-    if msg.source_mode != log.rule.source.source_mode:
+    if not current_source(log.rule, msg):
         _set(log, S.SKIPPED, skip_reason="source_mode_changed")
         _drop_fp(fp_id)
         return

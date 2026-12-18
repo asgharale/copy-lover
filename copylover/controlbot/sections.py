@@ -135,7 +135,7 @@ class BotsSection(Section):
 
 class ChannelsSection(Section):
     key, title = "channels", "📢 کانال‌ها"
-    toggles = {"apply_logo": "درج لوگو روی تصاویر"}
+    toggles = {"apply_logo": "درج لوگو روی تصاویر", "watching": "پایش عمومی"}
     actions = {"sync": "🔄 دریافت اطلاعات از پیام‌رسان"}
     children = [("kw", "🔑 کلمات کلیدی"), ("sp", "✂️ الگوهای امضا"), ("ls", "🧾 خطوط پرتکرار")]
     create_steps = [
@@ -180,10 +180,16 @@ class ChannelsSection(Section):
                 f"موضوع: {o.topic or '—'}\nشمارهٔ لوگوهای ثبت‌شده: {slots or '—'}\nامضا:\n{sig}")
 
     def get_value(self, obj, field):
+        if field == "watching":
+            return obj.watch_started_at is not None
         return getattr(self._branding(obj), field) if field == "apply_logo" else getattr(obj, field)
 
     def set_value(self, obj, field, value, ctx):
-        if field == "apply_logo":
+        if field == "watching":
+            if obj.source_mode not in Channel.AUTOMATIC_SOURCES:
+                raise ValidationError("ابتدا یکی از روش‌های پایش عمومی را انتخاب کنید.")
+            obj.set_watching(value)
+        elif field == "apply_logo":
             b = self._branding(obj)
             b.apply_logo = bool(value)
             b.save()
