@@ -1,0 +1,40 @@
+import httpx
+from ..base import NotSupportedError, PlatformClient, PlatformError, SentMessage
+
+# VERIFY against the official Eitaayar docs. Based on third-party client libraries:
+#   POST https://eitaayar.ir/api/<token>/sendMessage   (chat_id, text)
+#   POST https://eitaayar.ir/api/<token>/sendFile      (chat_id, caption, file=multipart)
+# where <token> looks like "bot12345:xxxxxxxx-xxxx-...".
+BASE_URL = "https://eitaayar.ir/api"
+_http = httpx.Client(timeout=120)
+
+
+class EitaaClient(PlatformClient):
+    can_receive = False   # Eitaayar has no way to receive channel messages
+    can_edit = False
+
+    def _call(self, method: str, data: dict | None = None, files: dict | None = None):
+        url = f"{BASE_URL}/{self.token}/{method}"
+        try:
+            r = _http.post(url, data=data or {}, files=files)
+            body = r.json()
+        except (httpx.HTTPError, ValueError) as e:
+            raise PlatformError(f"eitaa transport error: {e}") from e
+        if not body.get("ok", False):
+            msg = body.get("description") or body.get("message") or str(body)
+            raise PlatformError(msg, code=r.status_code if r.status_code >= 400 else 400)
+        return body.get("result") or {}
+
+    def get_me(self):
+        return self._call("getMe")
+
+    def send_text(self, chat_id, text, buttons=None):
+        res = self._call("sendMessage", {"chat_id": str(chat_id), "text": text})
+        return SentMessage(str(res.get("message_id", "")))
+
+    def send_media(self, chat_id, media_type, file, caption="", filename=None):
+        if not isinstance(file, bytes):
+            raise NotSupportedError("Eitaa needs raw file bytes")
+        res = self._call("sendFile", {"chat_id": str(chat_id), "caption": caption},
+                         files={"file": (filename or "file", file)})
+        return SentMessage(str(res.get("message_id", "")))

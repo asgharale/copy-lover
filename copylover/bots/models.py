@@ -1,0 +1,103 @@
+import uuid
+from django.conf import settings
+from django.db import models
+from django.urls import reverse
+from core.fields import EncryptedTextField
+from core.models import TimeStampedModel
+import secrets
+
+
+class Platform(models.TextChoices):
+    BALE = "bale", "بله"
+    EITAA = "eitaa", "ایتا"
+    TELEGRAM = "telegram", "تلگرام"
+
+
+def normalize_external_id(value: str) -> str:
+    v = (value or "").strip()
+    if "/" in v:                                  # pasted link -> last part
+        v = v.rstrip("/").rsplit("/", 1)[-1]
+    if v and not v.startswith("@") and not v.lstrip("-").isdigit():
+        v = "@" + v
+    return v
+
+def generate_link_code() -> str:
+    return secrets.token_urlsafe(9)
+
+class Bot(TimeStampedModel):
+    OWNER_LOOKUP = "owner"
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="bots")
+    platform = models.CharField("پلتفرم", max_length=20, choices=Platform.choices)
+    name = models.CharField("نام", max_length=100)
+    token = EncryptedTextField("توکن")
+    username = models.CharField("نام کاربری", max_length=100, blank=True)
+    webhook_secret = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    last_update_id = models.BigIntegerField(default=0)   # polling offset
+    is_active = models.BooleanField("فعال", default=True)
+    notify_chat_id = models.CharField("چت اعلان‌ها", max_length=50, blank=True)
+    link_code = models.CharField(max_length=32, default=generate_link_code, editable=False)
+
+    class Meta:
+        verbose_name = "ربات"
+        verbose_name_plural = "ربات‌ها"
+
+    def __str__(self):
+        return f"{self.name} ({self.get_platform_display()})"
+
+    @property
+    def webhook_url(self) -> str:
+        base = settings.PUBLIC_BASE_URL.rstrip("/")
+        return base + reverse("webhooks:receive", args=[self.platform, self.webhook_secret])
+
+
+class Channel(TimeStampedModel):
+    """A channel on any platform where one of our bots is admin."""
+    OWNER_LOOKUP = "owner"
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                              related_name="channels", editable=False)   # derived from bot
+    bot = models.ForeignKey(Bot, on_delete=models.CASCADE, related_name="channels", verbose_name="ربات")
+    title = models.CharField("عنوان", max_length=200)
+    external_id = models.CharField("شناسه کانال", max_length=100,
+                                   help_text="شناسه عددی یا @username")
+    username = models.CharField(max_length=100, blank=True)
+
+    topic = models.CharField("موضوع کانال", max_length=200, blank=True,
+                            help_text="مثلاً «اخبار ورزشی»؛ به تشخیص تبلیغ کمک می‌کند")
+
+    class Meta:
+        unique_together = [("bot", "external_id")]
+        verbose_name = "کانال"
+        verbose_name_plural = "کانال‌ها"
+
+    def __str__(self):
+        return f"{self.title} [{self.bot.platform}]"
+
+    def clean(self):
+        self.external_id = normalize_external_id(self.external_id)
+
+    def save(self, *args, **kwargs):
+        self.external_id = normalize_external_id(self.external_id)
+        self.owner_id = self.bot.owner_id
+        super().save(*args, **kwargs)
+
+
+class Branding(TimeStampedModel):
+    class LogoPosition(models.TextChoices):
+        TL = "tl", "بالا چپ"
+        TR = "tr", "بالا راست"
+        BL = "bl", "پایین چپ"
+        BR = "br", "پایین راست"
+        CENTER = "c", "وسط"
+
+    channel = models.OneToOneField(Channel, on_delete=models.CASCADE, related_name="branding")
+    signature = models.TextField("امضای کانال", blank=True)
+    logo = models.ImageField("لوگو", upload_to="logos/", blank=True)
+    logo_position = models.CharField("محل لوگو", max_length=2, choices=LogoPosition.choices,
+                                     default=LogoPosition.BR)
+    apply_logo = models.BooleanField("درج لوگو روی تصاویر", default=False)
+
+    class Meta:
+        verbose_name = "برندینگ"
+        verbose_name_plural = "برندینگ"

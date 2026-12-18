@@ -1,0 +1,16 @@
+from platforms.base import MediaType
+from routing.models import CopyRule
+from ..context import Skip
+
+
+def run(ctx):
+    msg, mode = ctx.msg, ctx.rule.mode
+    if msg.media_type == MediaType.UNSUPPORTED:
+        raise Skip("unsupported_type")
+    has_media = msg.media_type != MediaType.NONE
+    if mode == CopyRule.Mode.TEXT_ONLY and has_media:
+        raise Skip("mode_text_only")
+    if mode == CopyRule.Mode.MEDIA_WITH_TEXT and not has_media:
+        raise Skip("mode_media_only")
+    if not has_media and not msg.text.strip():
+        raise Skip("empty")
