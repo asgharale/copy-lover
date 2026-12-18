@@ -1,7 +1,10 @@
+from io import BytesIO
+
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
+from PIL import Image, UnidentifiedImageError
 
 from bots.models import Bot, Branding, Channel, Platform, normalize_external_id
 from intelligence.models import AdExample, ChannelKeyword, LineStat, PendingShare
@@ -144,7 +147,11 @@ class ChannelsSection(Section):
         "topic": Step("topic", "موضوع کانال، مثلاً «اخبار ورزشی»:", optional=True, label="موضوع"),
         "signature": Step("signature", "متن امضای این کانال (زیر هر پیام اضافه می‌شود):", optional=True,
                           label="امضا"),
-        "logo": Step("logo", "لوگو را به‌صورت عکس بفرستید:", kind="image", label="لوگو"),
+        **{
+            field: Step(field, f"لوگوی {slot} را به‌صورت عکس یا فایل تصویر بفرستید. برای حذف «-» بفرستید.",
+                        kind="image", optional=True, label=f"لوگوی {slot}")
+            for slot, field in enumerate(Branding.LOGO_FIELDS, start=1)
+        },
         "logo_position": Step("logo_position", "جای لوگو روی عکس:", kind="choice",
                               choices=Branding.LogoPosition.choices, label="جای لوگو"),
         "external_id": Step("external_id", "شناسه جدید (عدد یا @username):", parse=_ext_id, label="شناسه"),
@@ -163,8 +170,9 @@ class ChannelsSection(Section):
     def detail(self, o):
         b = getattr(o, "branding", None)
         sig = (b.signature.strip() if b else "") or "—"
+        slots = "، ".join(str(slot) for slot, _ in b.logo_references()) if b else ""
         return (f"📢 {o.title}\nپلتفرم: {o.bot.get_platform_display()} ({o.bot.name})\nشناسه: {o.external_id}\n"
-                f"موضوع: {o.topic or '—'}\nلوگو: {'دارد' if b and b.logo else 'ندارد'}\nامضا:\n{sig}")
+                f"موضوع: {o.topic or '—'}\nشمارهٔ لوگوهای ثبت‌شده: {slots or '—'}\nامضا:\n{sig}")
 
     def get_value(self, obj, field):
         return getattr(self._branding(obj), field) if field == "apply_logo" else getattr(obj, field)
@@ -182,10 +190,23 @@ class ChannelsSection(Section):
             b = self._branding(obj)
             b.logo_position = value
             b.save(update_fields=["logo_position", "updated_at"])
-        elif field == "logo":
-            data = ctx.client.download_file(value)
+        elif field in Branding.LOGO_FIELDS:
+            if value is not None:
+                data = ctx.client.download_file(value)
+                try:
+                    with Image.open(BytesIO(data)) as image:
+                        extension = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}.get(image.format)
+                        image.verify()
+                except (UnidentifiedImageError, OSError, Image.DecompressionBombError, SyntaxError):
+                    raise ValueError("فایل تصویر نامعتبر است.") from None
+                if extension is None:
+                    raise ValueError("تصویر باید JPEG، PNG یا WebP باشد.")
             b = self._branding(obj)
-            b.logo.save(f"channel_{obj.pk}.jpg", ContentFile(data), save=True)
+            if value is None:
+                setattr(b, field, "")
+            else:
+                getattr(b, field).save(f"channel_{obj.pk}_{field}.{extension}", ContentFile(data), save=False)
+            b.save(update_fields=[field, "updated_at"])
         else:
             super().set_value(obj, field, value, ctx)
 
@@ -323,6 +344,8 @@ class LogsSection(Section):
             lines.append(f"خطا: {snippet(o.error, 200)}")
         for r in (o.removed_lines or [])[:5]:
             lines.append(f"✂️ {snippet(r.get('line', ''), 60)} ({r.get('reason')})")
+        for match in o.logo_matches[:8]:
+            lines.append(f"🖼 لوگوی {match['slot']} در عکس {match['image']} ({match['score']:.0%})")
         return "\n".join(lines)
 
     def run_action(self, ctx, obj, action):
@@ -356,7 +379,10 @@ class KeywordSection(Section):
         ch = Channel.objects.filter(owner=user, pk=arg).first()
         if ch is None:
             raise ValueError("کانال یافت نشد.")
-        return ChannelKeyword.objects.get_or_create(channel=ch, keyword=values["keyword"].strip()[:200])[0]
+        keyword = values["keyword"].strip()
+        item = ChannelKeyword(channel=ch, keyword=keyword)
+        item.clean_fields()
+        return ChannelKeyword.objects.get_or_create(channel=ch, keyword=keyword)[0]
 
 
 class SigPatternSection(Section):

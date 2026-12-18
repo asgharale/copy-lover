@@ -84,6 +84,8 @@ class Channel(TimeStampedModel):
 
 
 class Branding(TimeStampedModel):
+    LOGO_FIELDS = ("logo", "logo_2", "logo_3", "logo_4")
+
     class LogoPosition(models.TextChoices):
         TL = "tl", "بالا چپ"
         TR = "tr", "بالا راست"
@@ -94,6 +96,9 @@ class Branding(TimeStampedModel):
     channel = models.OneToOneField(Channel, on_delete=models.CASCADE, related_name="branding")
     signature = models.TextField("امضای کانال", blank=True)
     logo = models.ImageField("لوگو", upload_to="logos/", blank=True)
+    logo_2 = models.ImageField("لوگوی مرجع ۲", upload_to="logos/", blank=True)
+    logo_3 = models.ImageField("لوگوی مرجع ۳", upload_to="logos/", blank=True)
+    logo_4 = models.ImageField("لوگوی مرجع ۴", upload_to="logos/", blank=True)
     logo_position = models.CharField("محل لوگو", max_length=2, choices=LogoPosition.choices,
                                      default=LogoPosition.BR)
     apply_logo = models.BooleanField("درج لوگو روی تصاویر", default=False)
@@ -101,3 +106,9 @@ class Branding(TimeStampedModel):
     class Meta:
         verbose_name = "برندینگ"
         verbose_name_plural = "برندینگ"
+
+    def logo_references(self):
+        for slot, field in enumerate(self.LOGO_FIELDS, start=1):
+            logo = getattr(self, field)
+            if logo:
+                yield slot, logo

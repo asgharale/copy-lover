@@ -119,6 +119,7 @@ class MessageLog(TimeStampedModel):
     has_media = models.BooleanField(default=False)
     is_split = models.BooleanField(default=False)
     removed_lines = models.JSONField("خطوط حذف‌شده", default=list, blank=True)
+    logo_matches = models.JSONField("لوگوهای شناسایی‌شده", default=list, blank=True)
     preview = models.CharField("پیش‌نمایش", max_length=400, blank=True)
 
     class Meta:

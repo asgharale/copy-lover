@@ -27,7 +27,7 @@ from .steps import dedup as dedup_step
 from .steps.publish import publish
 
 logger = logging.getLogger(__name__)
-RULE_RELATED = ("owner", "source__bot", "destination__bot", "destination__branding")
+RULE_RELATED = ("owner", "source__bot", "source__branding", "destination__bot", "destination__branding")
 S = MessageLog.Status
 
 
@@ -231,7 +231,7 @@ def _drop_fp(fp_id):
 @shared_task(bind=True, name="pipeline.publish_message", max_retries=5)
 def publish_message(self, log_id: int, msg_data: dict, text: str, fp_id: int | None = None) -> None:
     log = MessageLog.objects.select_related(
-        "rule__owner", "rule__source__bot", "rule__destination__bot", "rule__destination__branding"
+        *(f"rule__{relation}" for relation in RULE_RELATED)
     ).filter(pk=log_id).first()
     if log is None or log.status == S.COPIED:
         return
@@ -257,7 +257,8 @@ def publish_message(self, log_id: int, msg_data: dict, text: str, fp_id: int | N
         raise
 
     _set(log, S.COPIED, dest_message_id=result.message_id,
-         has_media=result.has_media, is_split=result.is_split, skip_reason="", error="")
+         has_media=result.has_media, is_split=result.is_split,
+         logo_matches=ctx.logo_matches, skip_reason="", error="")
     if fp_id:
         try:
             with transaction.atomic():

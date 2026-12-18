@@ -54,7 +54,7 @@ def ask(ctx, sec, notice: str = "", new: bool = False):
             return cancel(ctx, "⚠️ گزینه‌ای برای انتخاب وجود ندارد؛ ابتدا مورد لازم را بسازید.", new=new)
         buttons += [[(label, f"f:p:{value}")] for value, label in options]
     tail = []
-    if step.optional:
+    if step.optional and step.kind != "image":
         tail.append(("⏭ رد کردن", "f:skip"))
     tail.append(("✖ انصراف", "f:cancel"))
     buttons.append(tail)
@@ -114,7 +114,7 @@ def on_callback(ctx, data: str):
     if sec is None:
         return screens.render_main(ctx, "⚠️ این منو منقضی شده است.")
     step = _steps(sec, flow)[flow["i"]]
-    if data == "f:skip" and step.optional:
+    if data == "f:skip" and step.optional and step.kind != "image":
         return _accept(ctx, sec, step, None)
     if data.startswith("f:p:") and step.kind == "choice":
         value = data[4:]
@@ -139,11 +139,14 @@ def feed(ctx, m: dict):
     if step.kind == "choice":
         return ask(ctx, sec, "⚠️ از دکمه‌ها انتخاب کنید.", new=True)
     if step.kind == "image":
-        photos = m.get("photo")
-        if not photos:
-            return ask(ctx, sec, "⚠️ لطفاً یک عکس بفرستید.", new=True)
-        best = max(photos, key=lambda p: p.get("file_size") or p.get("width", 0) * p.get("height", 0))
-        return _accept(ctx, sec, step, best["file_id"], new=True)
+        if step.optional and text == "-":
+            return _accept(ctx, sec, step, None, new=True)
+        if photos := m.get("photo"):
+            best = max(photos, key=lambda p: p.get("file_size") or p.get("width", 0) * p.get("height", 0))
+            return _accept(ctx, sec, step, best["file_id"], new=True)
+        if document := m.get("document"):
+            return _accept(ctx, sec, step, document["file_id"], new=True)
+        return ask(ctx, sec, "⚠️ لطفاً یک عکس یا فایل تصویر بفرستید.", new=True)
     if not text:
         return ask(ctx, sec, "⚠️ لطفاً متن بفرستید.", new=True)
     if step.optional and text == "-":

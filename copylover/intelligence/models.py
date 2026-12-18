@@ -1,5 +1,6 @@
 from django.conf import settings
-from django.db import models
+from django.core.exceptions import ValidationError
+from django.db import models, router, transaction
 from django.utils import timezone
 from pgvector.django import VectorField
 
@@ -15,6 +16,7 @@ class ChannelKeyword(TimeStampedModel):
     """Hints for signature detection: brand names, handles, typical phrases of THIS source channel."""
     channel = models.ForeignKey("bots.Channel", on_delete=models.CASCADE, related_name="keywords",
                                 verbose_name="کانال مبدأ")
+    MAX_PER_CHANNEL = 10
     keyword = models.CharField("کلمه/عبارت", max_length=200,
                                help_text="مثلاً نام کانال، آیدی یا عبارتی مثل «را دنبال کنید»")
 
@@ -25,6 +27,26 @@ class ChannelKeyword(TimeStampedModel):
 
     def __str__(self):
         return self.keyword
+
+    def _check_limit(self, using):
+        keywords = type(self).objects.using(using)
+        if self.pk and keywords.filter(pk=self.pk, channel_id=self.channel_id).exists():
+            return
+        if keywords.filter(channel_id=self.channel_id).count() >= self.MAX_PER_CHANNEL:
+            raise ValidationError("هر کانال حداکثر ۱۰ کلمه کلیدی دارد.")
+
+    def clean(self):
+        super().clean()
+        if self.channel_id:
+            self._check_limit(router.db_for_write(type(self), instance=self))
+
+    def save(self, *args, **kwargs):
+        using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using):
+            channel_model = self._meta.get_field("channel").related_model
+            channel_model.objects.using(using).select_for_update().get(pk=self.channel_id)
+            self._check_limit(using)
+            super().save(*args, **kwargs)
 
 
 class LineStat(TimeStampedModel):

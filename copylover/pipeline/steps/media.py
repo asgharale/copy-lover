@@ -1,5 +1,6 @@
 import io
 import logging
+from typing import BinaryIO
 
 from PIL import Image
 
@@ -9,10 +10,12 @@ from platforms.registry import get_client
 log = logging.getLogger(__name__)
 
 
-def apply_logo(image_bytes: bytes, logo_path: str, position: str,
+def apply_logo(image_bytes: bytes, logo_file: str | BinaryIO, position: str,
                scale: float = 0.18, margin: float = 0.025) -> bytes:
-    base = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
-    logo = Image.open(logo_path).convert("RGBA")
+    with Image.open(io.BytesIO(image_bytes)) as image:
+        base = image.convert("RGBA")
+    with Image.open(logo_file) as image:
+        logo = image.convert("RGBA")
     w = max(1, int(base.width * scale))
     h = max(1, int(logo.height * w / logo.width))
     logo = logo.resize((w, h), Image.LANCZOS)
@@ -27,20 +30,39 @@ def apply_logo(image_bytes: bytes, logo_path: str, position: str,
     return out.getvalue()
 
 
-def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str):
+def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_index: int = 1):
     """Bytes (cross-bot, or logo needed) or the file_id itself (same bot, nothing to change)."""
     rule = ctx.rule
     src, dst = rule.source, rule.destination
     branding = getattr(dst, "branding", None)
-    wants_logo = bool(media_type == MediaType.PHOTO and branding and branding.apply_logo and branding.logo)
+    is_photo = media_type == MediaType.PHOTO
+    wants_logo = bool(is_photo and branding and branding.apply_logo and branding.logo)
+    source_branding = getattr(src, "branding", None) if is_photo else None
+    references = list(source_branding.logo_references()) if source_branding else []
     same_bot = src.bot_id == dst.bot_id
-    if same_bot and not wants_logo:
+    if same_bot and not (wants_logo or references):
         return file_id
     src_client = dest_client if same_bot else get_client(src.bot.platform, src.bot.token)
-    data = src_client.download_file(file_id)
+    try:
+        data = src_client.download_file(file_id)
+    except Exception:
+        if same_bot and not wants_logo:
+            log.exception("Photo unavailable for logo detection")
+            return file_id
+        raise
+    if references:
+        try:
+            from intelligence.logos import find_logos
+
+            ctx.logo_matches.extend(
+                {"image": image_index, **match} for match in find_logos(data, references)
+            )
+        except Exception:
+            log.exception("Logo detection failed")
     if wants_logo:
         try:
-            data = apply_logo(data, branding.logo.path, branding.logo_position)
+            with branding.logo.storage.open(branding.logo.name, "rb") as logo:
+                data = apply_logo(data, logo, branding.logo_position)
         except Exception:
             log.exception("logo overlay failed; sending original image")
-    return data
+    return file_id if same_bot and not wants_logo else data

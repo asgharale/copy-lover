@@ -1,3 +1,92 @@
-from django.test import TestCase
+from io import BytesIO
+from unittest.mock import Mock, patch
 
-# Create your tests here.
+from cryptography.fernet import Fernet
+from django.contrib.auth import get_user_model
+from django.core.files.base import ContentFile
+from django.core.exceptions import ValidationError
+from django.test import TestCase, override_settings
+from PIL import Image, ImageDraw
+
+from bots.models import Bot, Branding, Channel
+from intelligence.models import ChannelKeyword
+from intelligence.signatures import channel_hints
+from platforms.base import IncomingMessage, MediaType, SentMessage
+from routing.models import CopyRule, MessageLog
+
+from .tasks import publish_message
+
+
+def png(image):
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+@override_settings(
+    FERNET_KEY=Fernet.generate_key().decode(),
+    STORAGES={
+        "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    },
+)
+class ChannelAnalysisTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        user = get_user_model().objects.create_user("owner")
+        bot = Bot.objects.create(owner=user, platform="telegram", name="Test", token="test")
+        cls.source = Channel.objects.create(bot=bot, title="Source", external_id="-1001")
+        cls.destination = Channel.objects.create(bot=bot, title="Destination", external_id="-1002")
+        cls.rule = CopyRule.objects.create(source=cls.source, destination=cls.destination)
+
+    def test_keyword_limit_is_per_channel_and_existing_keywords_can_be_edited(self):
+        for number in range(10):
+            ChannelKeyword.objects.create(channel=self.source, keyword=f"keyword {number}")
+        extra = ChannelKeyword(channel=self.source, keyword="extra")
+        with self.assertRaises(ValidationError):
+            extra.full_clean()
+        with self.assertRaises(ValidationError):
+            extra.save()
+
+        keyword = self.source.keywords.first()
+        keyword.keyword = "replacement"
+        keyword.save()
+        self.assertIn("replacement", channel_hints(self.source)[0])
+        extra.channel = self.destination
+        extra.save()
+        extra.channel = self.source
+        with self.assertRaises(ValidationError):
+            extra.save()
+
+    def test_album_logs_scaled_source_logo_and_reuses_same_bot_file_ids(self):
+        logo = Image.new("RGBA", (90, 60), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(logo)
+        draw.rounded_rectangle((1, 1, 88, 58), radius=12, fill="#202020")
+        draw.polygon([(17, 44), (37, 10), (57, 48)], fill="#fafafa")
+        draw.ellipse((54, 17, 80, 41), fill="#a0a0a0")
+        Branding.objects.create(channel=self.source, logo_4=ContentFile(png(logo), "source-logo.png"))
+
+        blank = Image.new("RGB", (432, 280), "#8f9691")
+        photo = blank.copy()
+        stamp = logo.resize((66, 44), Image.Resampling.LANCZOS)
+        photo.paste(stamp, (120, 110), stamp)
+        msg = IncomingMessage(platform="telegram", chat_id="-1001", chat_type="channel", message_id="11",
+                              media_type=MediaType.PHOTO,
+                              album=[{"media_type": "photo", "file_id": "blank"},
+                                     {"media_type": "photo", "file_id": "branded"}])
+        log = MessageLog.objects.create(rule=self.rule, source_message_id=msg.message_id,
+                                        status=MessageLog.Status.PENDING)
+        bot_api = Mock(can_album=True, caption_limit=1024)
+        bot_api.download_file.side_effect = [png(blank), png(photo)]
+        bot_api.send_album.return_value = [SentMessage("21"), SentMessage("22")]
+        with patch("pipeline.steps.publish.get_client", return_value=bot_api):
+            publish_message(log.pk, msg.to_dict(), "")
+
+        log.refresh_from_db()
+        self.assertEqual(log.status, MessageLog.Status.COPIED)
+        match, = log.logo_matches
+        self.assertEqual((match["image"], match["slot"]), (2, 4))
+        self.assertAlmostEqual(match["box"][0], 120, delta=5)
+        self.assertAlmostEqual(match["box"][1], 110, delta=5)
+        items = bot_api.send_album.call_args.args[1]
+        self.assertEqual([item.file for item in items], ["blank", "branded"])

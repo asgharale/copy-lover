@@ -29,9 +29,9 @@ def split_text(text: str, limit: int) -> list[str]:
 
 def _publish_album(ctx, client, chat, text) -> Published:
     items = []
-    for it in ctx.msg.album:
+    for index, it in enumerate(ctx.msg.album, start=1):
         mt = MediaType(it["media_type"])
-        items.append(MediaItem(mt, prepare_item(ctx, client, mt, it["file_id"]), it.get("file_name")))
+        items.append(MediaItem(mt, prepare_item(ctx, client, mt, it["file_id"], index), it.get("file_name")))
     inline = len(text) <= client.caption_limit
     caption = text if inline else ""
     first_id = ""

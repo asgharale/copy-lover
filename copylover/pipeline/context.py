@@ -23,6 +23,7 @@ class Context:
     msg: IncomingMessage
     text: str = ""
     removed: list = field(default_factory=list)
+    logo_matches: list = field(default_factory=list)
     force: bool = False         # admin approved: skip the duplicate check
     fp_failed: bool = False
     _fp: object = None

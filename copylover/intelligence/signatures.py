@@ -77,7 +77,9 @@ def get_weights() -> dict:
 
 
 def channel_hints(channel) -> tuple[list[str], set[str]]:
-    kws = [skeleton(k) for k in ChannelKeyword.objects.filter(channel=channel).values_list("keyword", flat=True)]
+    keywords = (ChannelKeyword.objects.filter(channel=channel).order_by("pk")
+                .values_list("keyword", flat=True)[:ChannelKeyword.MAX_PER_CHANNEL])
+    kws = [skeleton(k) for k in keywords]
     names = {skeleton(v.lstrip("@")) for v in (channel.title, channel.username, channel.external_id) if v}
     return [k for k in kws if len(k) >= 3], {n for n in names if len(n) >= 3 and not n.lstrip("-").isdigit()}
 
