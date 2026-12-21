@@ -1,0 +1,4 @@
+# Redis 6.0 lacks sorted-set and Lua commands used by newer Kombu releases.
+celery>=5.5,<5.6
+kombu>=5.5,<5.6
+redis>=5,<5.3
