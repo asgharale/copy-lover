@@ -75,7 +75,7 @@ class BotApiClient(PlatformClient):
     def send_media(self, chat_id, media_type, file, caption="", filename=None):
         method, field, default_name = _MEDIA[media_type]
         params = {"chat_id": _cid(chat_id), "caption": caption[: self.caption_limit]}
-        if isinstance(file, bytes):
+        if not isinstance(file, str):
             res = self._call(method, params, files={field: (filename or default_name, file)})
         else:
             res = self._call(method, {**params, field: file})
@@ -86,7 +86,7 @@ class BotApiClient(PlatformClient):
         for i, it in enumerate(items[:10]):
             kind = "video" if it.media_type == MediaType.VIDEO else "photo"
             entry = {"type": kind}
-            if isinstance(it.file, bytes):
+            if not isinstance(it.file, str):
                 name = f"f{i}"
                 files[name] = (it.filename or f"{name}.{'mp4' if kind == 'video' else 'jpg'}", it.file)
                 entry["media"] = f"attach://{name}"
@@ -110,13 +110,21 @@ class BotApiClient(PlatformClient):
         self._call("answerCallbackQuery", {"callback_query_id": callback_id, "text": text[:200]})
 
     def download_file(self, file_id):
+        from io import BytesIO
+
+        with BytesIO() as output:
+            self.download_file_to(file_id, output)
+            return output.getvalue()
+
+    def download_file_to(self, file_id, output):
         info = self._call("getFile", {"file_id": file_id})
         try:
-            r = self.http().get(f"{self.api_base}/file/bot{self.token}/{info['file_path']}")
-            r.raise_for_status()
+            with self.http().stream("GET", f"{self.api_base}/file/bot{self.token}/{info['file_path']}") as response:
+                response.raise_for_status()
+                for block in response.iter_bytes(chunk_size=64 * 1024):
+                    output.write(block)
         except httpx.HTTPError as e:
             raise PlatformError(f"download error: {self._redact(e)}") from e
-        return r.content
 
     def set_webhook(self, url):
         self._call("setWebhook", self.webhook_params(url))

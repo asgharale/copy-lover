@@ -33,6 +33,12 @@ ALLOWED_HOSTS = [host.strip() for host in os.environ.get("ALLOWED_HOSTS", "").sp
 if os.environ.get("DJANGO_TRUST_PROXY_HTTPS") == "1":
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = os.environ.get("DJANGO_SECURE_COOKIES") == "1"
+SCRIPT_PREFIX = os.environ.get("DJANGO_SCRIPT_PREFIX", "").rstrip("/")
+FORCE_SCRIPT_NAME = SCRIPT_PREFIX or None
+if SCRIPT_PREFIX:
+    SESSION_COOKIE_NAME = "copylover_sessionid"
+    CSRF_COOKIE_NAME = "copylover_csrftoken"
+    SESSION_COOKIE_PATH = CSRF_COOKIE_PATH = SCRIPT_PREFIX + "/"
 
 
 # Application definition
@@ -128,7 +134,7 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
-STATIC_URL = 'static/'
+STATIC_URL = SCRIPT_PREFIX + "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 
@@ -218,7 +224,7 @@ FINGERPRINT_KEEP_DAYS = 30
 FERNET_KEY = os.environ.get("FERNET_KEY", "")
 PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "")
 
-MEDIA_URL = "/media/"
+MEDIA_URL = SCRIPT_PREFIX + "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
 

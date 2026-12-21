@@ -1,0 +1,20 @@
+[Unit]
+Description=Copylover Telegram account watcher
+After=network-online.target postgresql.service redis-server.service
+ConditionPathExists=/opt/copylover/state/telegram.session
+
+[Service]
+User=copylover
+Group=copylover
+WorkingDirectory=/opt/copylover/repo/copylover
+Environment=PYTHONUNBUFFERED=1
+Environment=OPENBLAS_NUM_THREADS=1
+ExecStart=/opt/copylover/venv/bin/python manage.py watch_telegram_channels
+Restart=on-failure
+RestartSec=30
+MemoryHigh=128M
+MemoryMax=192M
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

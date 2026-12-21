@@ -1,5 +1,24 @@
 # Deploy on a small Linux server
 
+## Existing PostgreSQL, Redis and Nginx
+
+For a server already hosting other services, the native deployment in `deploy/native/` uses one Gunicorn worker, a single-slot Celery worker with its scheduler, and a combined Bale/Eitaa public watcher. It does not create database, Redis or proxy containers. PostgreSQL must have the vector extension installed, and Copylover should have its own database and user. Reserve an unused Redis database number.
+
+The native layout on the current server uses `/opt/copylover/repo`, an isolated Python virtual environment at `/opt/copylover/venv`, and the URL prefix `/copylover`. The app listens only on `127.0.0.1:8092`. Set `DJANGO_SCRIPT_PREFIX=/copylover`, `PUBLIC_BASE_URL=https://balochat.ir` (without the prefix), and `DJANGO_SECURE_COOKIES=1` in the server's private `.env`. Include `deploy/native/nginx-copylover.conf` inside the existing Nginx virtual host, after installing it as an Nginx snippet. Keep the existing application locations.
+
+Native updates are handled by `deploy/native/update.sh` through the same `develop` deployment workflow; the server checkout must remain on `develop`. Run the updater as root from the deployment script. The Telegram account watcher is enabled once a session is configured; the Bale and Eitaa watcher starts automatically.
+
+Inspect the native deployment with:
+
+```sh
+systemctl status copylover-web copylover-worker copylover-public
+journalctl -u copylover-worker -n 50 --no-pager
+cd /opt/copylover/repo/copylover
+runuser -u copylover -- /opt/copylover/venv/bin/python manage.py check
+```
+
+The direct bot webhook endpoints use the mounted URL prefix. Register them from Django admin or the existing control webhook command after configuring their tokens. Keep the existing server Nginx configuration and database credentials private.
+
 Run the commands below from the directory containing `docker-compose.yml` on the Linux server. Use Docker Engine with the Compose plugin.
 
 ## Prepare Ubuntu
@@ -109,7 +128,7 @@ docker compose --profile polling up -d
 
 ## Resource budget
 
-The default services have a combined steady-state memory ceiling of about 1.52 GiB. The optional bot pollers add 224 MiB. The setup service exits before the web server and workers start. Celery processes one task at a time, Gunicorn uses one worker, and the default embedding backend is `hash`. Remote embeddings are an option when configured. Large media albums can still reach the worker’s limit. Use `docker stats` and the Compose logs to check memory pressure on the server.
+The default services have a combined steady-state memory ceiling of about 1.52 GiB. The optional bot pollers add 224 MiB. The setup service exits before the web server and workers start. Celery processes one task at a time, Gunicorn uses one worker, and the default embedding backend is `hash`. Remote embeddings are an option when configured. Album uploads use temporary disk files. Leave room on the worker’s disk for the largest album and keep its temporary directory off tmpfs on a small VPS. Logo processing still needs memory for one decoded photo at a time. Use `docker stats` and the Compose logs to check memory pressure.
 
 ## Deploy automatically on updates to develop
 

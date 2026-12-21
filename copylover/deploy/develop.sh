@@ -21,6 +21,11 @@ if [[ ! -s .env ]]; then
     exit 1
 fi
 
+if [[ "$root" == /opt/copylover/repo && -x /opt/copylover/venv/bin/python ]]; then
+    bash deploy/native/update.sh
+    exit
+fi
+
 docker compose --parallel 1 up -d --build --wait --wait-timeout 240
 endpoint="$(docker compose port proxy 8080)"
 curl --fail --silent --show-error --retry 5 --retry-connrefused "http://$endpoint/admin/login/" >/dev/null

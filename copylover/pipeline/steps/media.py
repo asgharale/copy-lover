@@ -1,5 +1,6 @@
 import io
 import logging
+from tempfile import TemporaryFile
 from typing import BinaryIO
 
 from asgiref.sync import async_to_sync
@@ -31,7 +32,7 @@ def apply_logo(image_bytes: bytes, logo_file: str | BinaryIO, position: str,
     return out.getvalue()
 
 
-def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_index: int = 1):
+def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_index: int = 1, stack=None):
     """Bytes (cross-bot, or logo needed) or the file_id itself (same bot, nothing to change)."""
     rule = ctx.rule
     src, dst = rule.source, rule.destination
@@ -46,27 +47,37 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
     same_bot = not (account_source or bale_preview or eitaa_preview) and src.bot_id == dst.bot_id
     if same_bot and not (wants_logo or references):
         return file_id
+    output = stack.enter_context(TemporaryFile()) if stack is not None else None
+    options = {"output": output} if output is not None else {}
     try:
         if account_source:
             from platforms.telegram.account import download_media
 
-            data = async_to_sync(download_media)(src.external_id, ctx.msg.chat_id, file_id)
+            data = async_to_sync(download_media)(src.external_id, ctx.msg.chat_id, file_id, **options)
         elif bale_preview:
             from platforms.bale.public_preview import download_media
 
-            data = download_media(file_id)
+            data = download_media(file_id, **options)
         elif eitaa_preview:
             from platforms.eitaa.public_preview import download_media
 
-            data = download_media(file_id)
+            data = download_media(file_id, **options)
         else:
             src_client = dest_client if same_bot else get_client(src.bot.platform, src.bot.token)
-            data = src_client.download_file(file_id)
+            if output is None:
+                data = src_client.download_file(file_id)
+            else:
+                src_client.download_file_to(file_id, output)
     except Exception:
         if same_bot and not wants_logo:
             log.exception("Photo unavailable for logo detection")
             return file_id
         raise
+    if output is not None:
+        output.seek(0)
+        if not (wants_logo or references):
+            return output
+        data = output.read()
     if references:
         try:
             from intelligence.logos import find_logos
@@ -82,4 +93,13 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
                 data = apply_logo(data, logo, branding.logo_position)
         except Exception:
             log.exception("logo overlay failed; sending original image")
-    return file_id if same_bot and not wants_logo else data
+    if same_bot and not wants_logo:
+        return file_id
+    if output is not None:
+        if wants_logo:
+            output.seek(0)
+            output.write(data)
+            output.truncate()
+        output.seek(0)
+        return output
+    return data

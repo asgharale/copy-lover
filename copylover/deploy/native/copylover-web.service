@@ -1,0 +1,20 @@
+[Unit]
+Description=Copylover web application
+After=network.target postgresql.service redis-server.service
+
+[Service]
+User=copylover
+Group=copylover
+WorkingDirectory=/opt/copylover/repo/copylover
+Environment=PYTHONUNBUFFERED=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+ExecStart=/opt/copylover/venv/bin/gunicorn config.wsgi:application --bind 127.0.0.1:8092 --workers 1 --threads 2 --timeout 90
+Restart=on-failure
+RestartSec=10
+MemoryHigh=160M
+MemoryMax=224M
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 from dataclasses import dataclass
 
 from platforms.base import MediaItem, MediaType
@@ -28,16 +29,27 @@ def split_text(text: str, limit: int) -> list[str]:
 
 
 def _publish_album(ctx, client, chat, text) -> Published:
+    with ExitStack() as stack:
+        return _publish_album_files(ctx, client, chat, text, stack)
+
+
+def _publish_album_files(ctx, client, chat, text, stack) -> Published:
     items = []
     for index, it in enumerate(ctx.msg.album, start=1):
         mt = MediaType(it["media_type"])
-        items.append(MediaItem(mt, prepare_item(ctx, client, mt, it["file_id"], index), it.get("file_name")))
+        items.append(MediaItem(mt, prepare_item(ctx, client, mt, it["file_id"], index, stack), it.get("file_name")))
     inline = len(text) <= client.caption_limit
     caption = text if inline else ""
     first_id = ""
     if client.can_album and len(items) > 1:
         for n in range(0, len(items), 10):                  # albums hold at most 10 items
-            sent = client.send_album(chat, items[n:n + 10], caption if n == 0 else "")
+            batch = items[n:n + 10]
+            batch_caption = caption if n == 0 else ""
+            if len(batch) == 1:
+                item = batch[0]
+                sent = [client.send_media(chat, item.media_type, item.file, batch_caption, filename=item.filename)]
+            else:
+                sent = client.send_album(chat, batch, batch_caption)
             first_id = first_id or sent[0].message_id
     else:
         for n, it in enumerate(items):

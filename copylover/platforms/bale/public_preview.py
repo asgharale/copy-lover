@@ -130,9 +130,9 @@ def read_preview(client, username, since=None):
     return parse_preview(html.decode("utf-8", errors="replace"), handle, since)
 
 
-def download_media(url):
+def download_media(url, output=None):
     if not _media_url(url):
         raise PlatformError("The media is not hosted on Bale’s public file service.", code=400)
     with httpx.Client(timeout=30, trust_env=False) as client:
         return fetch_public(client, url, 50 * 1024 * 1024,
-                      ("image/", "video/", "audio/", "application/"), "Bale")
+                      ("image/", "video/", "audio/", "application/"), "Bale", output)

@@ -91,9 +91,9 @@ def read_preview(client, username, since=None):
     return parse_preview(html, handle, since)
 
 
-def download_media(url):
+def download_media(url, output=None):
     if _media_url(url) != url or not url:
         raise PlatformError("The media is not hosted on Eitaa’s public file service.", code=400)
     with httpx.Client(timeout=30, trust_env=False) as client:
         return fetch_public(client, url, 50 * 1024 * 1024,
-                            ("image/", "video/", "application/octet-stream"), "Eitaa")
+                            ("image/", "video/", "application/octet-stream"), "Eitaa", output)

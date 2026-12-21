@@ -1,0 +1,19 @@
+[Unit]
+Description=Copylover Bale and Eitaa public channel watcher
+After=network-online.target postgresql.service redis-server.service
+
+[Service]
+User=copylover
+Group=copylover
+WorkingDirectory=/opt/copylover/repo/copylover
+Environment=PYTHONUNBUFFERED=1
+Environment=OPENBLAS_NUM_THREADS=1
+ExecStart=/opt/copylover/venv/bin/python manage.py watch_public_channels
+Restart=on-failure
+RestartSec=15
+MemoryHigh=112M
+MemoryMax=160M
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

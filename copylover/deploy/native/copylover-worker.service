@@ -1,0 +1,21 @@
+[Unit]
+Description=Copylover Celery worker and scheduler
+After=network.target postgresql.service redis-server.service
+
+[Service]
+User=copylover
+Group=copylover
+WorkingDirectory=/opt/copylover/repo/copylover
+Environment=PYTHONUNBUFFERED=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+ExecStart=/opt/copylover/venv/bin/celery -A config worker --pool=solo --concurrency=1 --queues=incoming,ml,outgoing,control,celery --beat --schedule=/opt/copylover/state/celerybeat-schedule --loglevel=INFO
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=120
+MemoryHigh=320M
+MemoryMax=512M
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

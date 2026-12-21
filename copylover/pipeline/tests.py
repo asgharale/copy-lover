@@ -15,6 +15,8 @@ from platforms.base import IncomingMessage, MediaType, SentMessage
 from routing.models import CopyRule, MessageLog
 
 from .tasks import publish_message
+from .context import Context
+from .steps.publish import publish
 
 
 def png(image):
@@ -77,7 +79,8 @@ class ChannelAnalysisTests(TestCase):
         log = MessageLog.objects.create(rule=self.rule, source_message_id=msg.message_id,
                                         status=MessageLog.Status.PENDING)
         bot_api = Mock(can_album=True, caption_limit=1024)
-        bot_api.download_file.side_effect = [png(blank), png(photo)]
+        images = {"blank": png(blank), "branded": png(photo)}
+        bot_api.download_file_to.side_effect = lambda file_id, output: output.write(images[file_id])
         bot_api.send_album.return_value = [SentMessage("21"), SentMessage("22")]
         with patch("pipeline.steps.publish.get_client", return_value=bot_api):
             publish_message(log.pk, msg.to_dict(), "")
@@ -90,3 +93,29 @@ class ChannelAnalysisTests(TestCase):
         self.assertAlmostEqual(match["box"][1], 110, delta=5)
         items = bot_api.send_album.call_args.args[1]
         self.assertEqual([item.file for item in items], ["blank", "branded"])
+
+    def test_public_album_spools_uploads_and_closes_files_even_on_failure(self):
+        message = IncomingMessage(
+            "eitaa", "source", "channel", "11", source_mode="eitaa_public",
+            album=[{"media_type": "video", "file_id": str(i)} for i in range(2)],
+        )
+        ctx = Context(self.rule, message)
+        ctx.text = "Album caption"
+        files = []
+
+        def download(file_id, output):
+            output.write(file_id.encode())
+            files.append(output)
+
+        def upload(chat, items, caption):
+            self.assertEqual(caption, "Album caption")
+            self.assertEqual([item.file.read() for item in items], [b"0", b"1"])
+            raise RuntimeError("Simulated upload failure")
+
+        bot_api = Mock(can_album=True, caption_limit=1024, send_album=Mock(side_effect=upload))
+        with (patch("platforms.eitaa.public_preview.download_media", side_effect=download),
+              patch("pipeline.steps.publish.get_client", return_value=bot_api)):
+            with self.assertRaisesRegex(RuntimeError, "Simulated upload failure"):
+                publish(ctx)
+        self.assertEqual(len(files), 2)
+        self.assertTrue(all(file.closed for file in files))

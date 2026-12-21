@@ -109,7 +109,7 @@ def incoming_message(handle, post):
     )
 
 
-async def download_media(handle, peer_id, message_id):
+async def download_media(handle, peer_id, message_id, output=None):
     try:
         async with reader() as client:
             entity = await joined_public_channel(client, handle)
@@ -119,8 +119,8 @@ async def download_media(handle, peer_id, message_id):
             incoming = incoming_message(handle, post) if post else None
             if incoming is None or not incoming.media_file_id:
                 raise PlatformError("The Telegram source media is unavailable for copying.", code=404)
-            data = await client.download_media(post, file=bytes)
-            if not data:
+            data = await client.download_media(post, file=bytes if output is None else output)
+            if not data or (output is not None and not output.tell()):
                 raise PlatformError("Telegram did not return the source media.", code=404)
             return data
     except FloodWaitError as error:

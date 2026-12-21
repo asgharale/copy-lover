@@ -33,7 +33,7 @@ class EitaaClient(PlatformClient):
         return SentMessage(str(res.get("message_id", "")))
 
     def send_media(self, chat_id, media_type, file, caption="", filename=None):
-        if not isinstance(file, bytes):
+        if isinstance(file, str):
             raise NotSupportedError("Eitaa needs raw file bytes")
         res = self._call("sendFile", {"chat_id": str(chat_id), "caption": caption},
                          files={"file": (filename or "file", file)})

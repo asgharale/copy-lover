@@ -49,6 +49,9 @@ class PublicWatchCommand(BaseCommand):
     platform = None
     poll_channel = None
 
+    def get_sources(self):
+        return [(self.source_mode, self.platform, self.poll_channel)]
+
     def add_arguments(self, parser):
         parser.add_argument("--once", action="store_true", help="Check all watched sources once.")
         parser.add_argument("--interval", type=float, default=60, help="Seconds between checks.")
@@ -62,15 +65,16 @@ class PublicWatchCommand(BaseCommand):
                 while True:
                     errors = False
                     wait = interval
-                    for channel in watched_channels(self.source_mode, self.platform):
-                        try:
-                            self.poll_channel(client, channel)
-                        except PlatformError as error:
-                            errors = True
-                            self.stderr.write(f"{channel.external_id}: {error}")
-                            if error.code == 429:
-                                wait = max(interval, error.retry_after or 60)
-                                break
+                    for mode, platform, poll in self.get_sources():
+                        for channel in watched_channels(mode, platform):
+                            try:
+                                poll(client, channel)
+                            except PlatformError as error:
+                                errors = True
+                                self.stderr.write(f"{channel.external_id}: {error}")
+                                if error.code == 429:
+                                    wait = max(wait, error.retry_after or 60)
+                                    break
                     if options["once"]:
                         if errors:
                             raise CommandError("One or more public previews could not be checked.")

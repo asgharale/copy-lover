@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, fields
 from enum import StrEnum
+from typing import BinaryIO
 
 
 class MediaType(StrEnum):
@@ -69,7 +70,7 @@ class SentMessage:
 @dataclass
 class MediaItem:
     media_type: MediaType
-    file: bytes | str            # raw bytes, or a file_id valid for the sending bot
+    file: bytes | BinaryIO | str  # upload data or a file_id valid for the sending bot
     filename: str | None = None
 
 
@@ -101,7 +102,7 @@ class PlatformClient(ABC):
                   buttons: list[list[tuple[str, str]]] | None = None) -> SentMessage: ...
 
     @abstractmethod
-    def send_media(self, chat_id: str, media_type: MediaType, file: bytes | str,
+    def send_media(self, chat_id: str, media_type: MediaType, file: bytes | BinaryIO | str,
                    caption: str = "", filename: str | None = None) -> SentMessage: ...
 
     def send_album(self, chat_id: str, items: list[MediaItem], caption: str = "") -> list[SentMessage]:
@@ -118,6 +119,9 @@ class PlatformClient(ABC):
 
     def download_file(self, file_id: str) -> bytes:
         raise NotSupportedError()
+
+    def download_file_to(self, file_id: str, output: BinaryIO) -> None:
+        output.write(self.download_file(file_id))
 
     def get_chat(self, chat_id: str) -> dict:
         raise NotSupportedError()

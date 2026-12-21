@@ -9,4 +9,4 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path("webhooks/control/", include("controlbot.urls")),
     path("webhooks/", include("webhooks.urls")),
-] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+] + static("/media/", document_root=settings.MEDIA_ROOT)
