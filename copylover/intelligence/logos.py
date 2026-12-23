@@ -60,11 +60,12 @@ def _match(photo, reference):
 def find_logos(photo_bytes, references):
     """Find uploaded logo artwork in a photo and return boxes in original image pixels."""
     with Image.open(io.BytesIO(photo_bytes)) as image:
-        full = ImageOps.exif_transpose(image).convert("L")
-    original_width, original_height = full.size
-    full.thumbnail((PHOTO_LIMIT, PHOTO_LIMIT), Image.Resampling.LANCZOS)
-    photo = np.asarray(full)
-    x_scale, y_scale = original_width / full.width, original_height / full.height
+        ImageOps.exif_transpose(image, in_place=True)
+        original_width, original_height = image.size
+        image.thumbnail((PHOTO_LIMIT, PHOTO_LIMIT), Image.Resampling.LANCZOS)
+        photo = np.asarray(image.convert("L"))
+    height, width = photo.shape
+    x_scale, y_scale = original_width / width, original_height / height
 
     matches = []
     for slot, reference in references:
@@ -85,3 +86,46 @@ def find_logos(photo_bytes, references):
                         round(width * x_scale), round(height * y_scale)],
             })
     return matches
+
+
+def _overlaps(box, previous):
+    x1, y1, x2, y2 = box
+    left, top, right, bottom = previous
+    overlap = max(0, min(x2, right) - max(x1, left)) * max(0, min(y2, bottom) - max(y1, top))
+    return overlap >= min((x2 - x1) * (y2 - y1), (right - left) * (bottom - top)) / 2
+
+
+def replace_logos(photo, logo, matches):
+    """Reconstruct the background around each detected logo, then place the destination logo."""
+    boxes = []
+    for match in sorted(matches, key=lambda match: match["score"], reverse=True):
+        x, y, width, height = match["box"]
+        box = (max(0, x), max(0, y), min(photo.width, x + width), min(photo.height, y + height))
+        if box[0] < box[2] and box[1] < box[3] and not any(_overlaps(box, other) for other in boxes):
+            boxes.append(box)
+
+    replaced = []
+    for x1, y1, x2, y2 in boxes:
+        width, height = x2 - x1, y2 - y1
+        padding = max(4, min(width, height) // 6)
+        left, top = max(0, x1 - padding), max(0, y1 - padding)
+        right, bottom = min(photo.width, x2 + padding), min(photo.height, y2 + padding)
+        region = photo.crop((left, top, right, bottom))
+        region.thumbnail((PHOTO_LIMIT, PHOTO_LIMIT), Image.Resampling.LANCZOS)
+        sx, sy = region.width / (right - left), region.height / (bottom - top)
+        box = (int((x1 - left) * sx), int((y1 - top) * sy),
+               int(np.ceil((x2 - left) * sx)), int(np.ceil((y2 - top) * sy)))
+        a, b, c, d = box
+        mask = np.zeros((region.height, region.width), dtype=np.uint8)
+        mask[b:d, a:c] = 255
+        if mask.all():
+            continue
+        filled = Image.fromarray(cv2.inpaint(np.asarray(region), mask, 3, cv2.INPAINT_TELEA))
+        patch = filled.crop(box).resize((width, height), Image.Resampling.BICUBIC)
+        photo.paste(patch, (x1, y1))
+        replaced.append((x1, y1, width, height))
+
+    for x, y, width, height in replaced:
+        fitted = ImageOps.contain(logo, (width, height), Image.Resampling.LANCZOS)
+        photo.paste(fitted, (x + (width - fitted.width) // 2, y + (height - fitted.height) // 2), fitted)
+    return bool(replaced)

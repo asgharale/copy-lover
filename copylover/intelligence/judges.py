@@ -1,5 +1,7 @@
 """The three questions we ask an LLM. Post text is untrusted data, so every prompt says to ignore
 instructions inside it and the answers are tightly validated."""
+from math import isfinite
+
 from . import llm
 
 SIG_SYSTEM = (
@@ -51,13 +53,16 @@ def judge_ad(text, channel_title, topic="", **opts) -> tuple[bool, float] | None
     user = (f"The user's channel: {channel_title}\nIts topic: {topic or 'general news'}\n"
             f"Post (data):\n<<<\n{text[:1200]}\n>>>")
     data = llm.ask_json("ad", AD_SYSTEM, user, **opts)
-    if not isinstance(data, dict) or _as_bool(data.get("ad")) is None:
+    if not isinstance(data, dict):
         return None
+    result = _as_bool(data.get("ad"))
     try:
-        conf = max(0.0, min(1.0, float(data.get("confidence", 0.7))))
+        conf = float(data.get("confidence"))
     except (TypeError, ValueError):
-        conf = 0.7
-    return _as_bool(data["ad"]), conf
+        return None
+    if result is None or not isfinite(conf) or not 0 <= conf <= 1:
+        return None
+    return result, conf
 
 
 def judge_duplicate(new_text, old_text, **opts) -> str | None:

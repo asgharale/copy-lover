@@ -9,11 +9,12 @@
 {% block content %}
 {% if copylover_shortcuts %}
 <nav class="copylover-shortcuts" aria-label="دسترسی سریع">
-  {% for title, hint, url in copylover_shortcuts %}
-  <a href="{{ url }}">
-    <strong>{{ title }}</strong>
+  {% for title, hint, url, add_label, add_url in copylover_shortcuts %}
+  <div class="copylover-shortcut">
+    <a href="{{ url }}"><strong>{{ title }}</strong></a>
     <span>{{ hint }}</span>
-  </a>
+    {% if add_url %}<a href="{{ add_url }}">{{ add_label }}</a>{% endif %}
+  </div>
   {% endfor %}
 </nav>
 {% endif %}

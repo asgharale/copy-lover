@@ -26,14 +26,15 @@ class CopyloverAdminSite(AdminSite):
 
     def index(self, request, extra_context=None):
         shortcuts = {
-            ("bots", "Bot"): ("۱. ثبت ربات", "توکن ربات و روش دریافت پیام را تنظیم کنید."),
-            ("bots", "Channel"): ("۲. تنظیم کانال", "مبدأ و مقصد را ثبت کنید یا پایش عمومی را آغاز کنید."),
-            ("routing", "CopyRule"): ("۳. ساخت قانون کپی", "کانال‌ها را به هم وصل کنید و شرایط کپی را تعیین کنید."),
-            ("routing", "MessageLog"): ("گزارش پیام‌ها", "پیام‌های کپی‌شده، ردشده و خطاها را بررسی کنید."),
+            ("bots", "Bot"): ("۱. ربات", "رباتِ دارای اجازهٔ انتشار در مقصد را ثبت کنید.", "ثبت ربات"),
+            ("bots", "Channel"): ("۲. مبدأ و مقصد", "کانال خودتان و هر مبدأ عمومی را جداگانه اضافه کنید.", "افزودن کانال"),
+            ("routing", "CopyRule"): ("۳. قانون کپی", "برای هر مبدأ، مقصد و فیلترهای کپی را تعیین کنید.", "ساخت قانون"),
+            ("routing", "MessageLog"): ("گزارش پیام‌ها", "پیام‌های کپی‌شده، ردشده و خطاها را بررسی کنید.", ""),
         }
-        allowed = {(app["app_label"], model["object_name"]): model["admin_url"]
+        allowed = {(app["app_label"], model["object_name"]): model
                    for app in self.get_app_list(request) for model in app["models"] if model["admin_url"]}
-        links = [(title, hint, allowed[key]) for key, (title, hint) in shortcuts.items() if key in allowed]
+        links = [(title, hint, allowed[key]["admin_url"], add_label, allowed[key].get("add_url"))
+                 for key, (title, hint, add_label) in shortcuts.items() if key in allowed]
         return super().index(request, {"copylover_shortcuts": links, **(extra_context or {})})
 
 

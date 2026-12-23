@@ -1,21 +1,46 @@
+from django import forms
 from django.contrib import admin, messages
 from django.db.models import Q
 
+from bots.models import Channel
 from core.admin import OwnerScopedAdmin
 from intelligence import feedback
+from intelligence.llm import enabled as ai_enabled
 from .models import AdKeyword, CopyRule, MessageLog, SignaturePattern
+
+
+class CopyRuleAdminForm(forms.ModelForm):
+    class Meta:
+        model = CopyRule
+        fields = "__all__"
+        help_texts = {
+            "use_llm": "اگر حذف تبلیغات روشن باشد، متن پست‌های عمومی برای تشخیص تبلیغ به سرویس مدل زبانی ارسال می‌شود. برای محتوای خصوصی خاموش کنید.",
+        }
 
 
 @admin.register(CopyRule)
 class CopyRuleAdmin(OwnerScopedAdmin):
+    form = CopyRuleAdminForm
     list_display = ("source", "destination", "mode", "dedup_policy", "is_active")
     list_filter = ("mode", "dedup_policy", "is_active")
     list_editable = ("is_active",)
     fieldsets = (
-        (None, {"fields": ("source", "destination", "mode", "is_active")}),
-        ("پردازش", {"fields": ("skip_ads", "replace_signature", "sync_edits", "use_llm")}),
-        ("تشخیص خبر تکراری", {"fields": ("dedup_policy", "dedup_window_days", "dedup_threshold")}),
+        (None, {"fields": ("source", "destination", "mode", "is_active", "skip_ads",
+                           "use_llm", "ai_status", "replace_signature")}),
+        ("تنظیمات پیشرفته", {"fields": ("sync_edits", "dedup_policy", "dedup_window_days",
+                                        "dedup_threshold"), "classes": ("collapse",)}),
     )
+    readonly_fields = ("ai_status",)
+
+    @admin.display(description="وضعیت هوش مصنوعی سرور")
+    def ai_status(self, obj):
+        return "تنظیم شده" if ai_enabled() else "سرویس مدل زبانی تنظیم نشده است"
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        field = super().formfield_for_foreignkey(db_field, request, **kwargs)
+        if db_field.name == "destination":
+            field.queryset = field.queryset.filter(source_mode=Channel.SourceMode.BOT)
+        return field
 
 
 @admin.register(SignaturePattern)
@@ -48,11 +73,22 @@ class AdKeywordAdmin(OwnerScopedAdmin):
 @admin.register(MessageLog)
 class MessageLogAdmin(OwnerScopedAdmin):
     owner_lookup = "rule__owner"
-    list_display = ("rule", "preview", "status", "skip_reason", "created_at")
+    list_display = ("rule", "preview", "status", "skip_description", "created_at")
     list_filter = ("status",)
     search_fields = ("preview",)
     readonly_fields = [f.name for f in MessageLog._meta.fields]
     actions = ["wrong_removals", "mark_ads"]
+
+    @admin.display(description="دلیل رد")
+    def skip_description(self, log):
+        reason, _, detail = log.skip_reason.partition(":")
+        if reason == "ad_keyword":
+            return f"کلمهٔ تبلیغاتی ({detail})"
+        return {
+            "ad_llm": "تبلیغ طبق تشخیص هوش مصنوعی",
+            "ad_signals": "نشانه‌های تبلیغ",
+            "ad_similar": "مشابه نمونهٔ تبلیغ",
+        }.get(reason, log.skip_reason) or "—"
 
     def has_add_permission(self, request):
         return False

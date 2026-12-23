@@ -1,21 +1,28 @@
+import json
 from io import BytesIO
 from unittest.mock import Mock, patch
 
+import httpx
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.core.files.base import ContentFile
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from PIL import Image, ImageDraw
 
 from bots.models import Bot, Branding, Channel
 from intelligence.models import ChannelKeyword
 from intelligence.signatures import channel_hints
 from platforms.base import IncomingMessage, MediaType, SentMessage
-from routing.models import CopyRule, MessageLog
+from routing.models import AdKeyword, CopyRule, MessageLog
 
 from .tasks import publish_message
-from .context import Context
+from .context import Context, Skip
+from .steps import ads
+from .steps.media import prepare_item
 from .steps.publish import publish
 
 
@@ -93,6 +100,89 @@ class ChannelAnalysisTests(TestCase):
         self.assertAlmostEqual(match["box"][1], 110, delta=5)
         items = bot_api.send_album.call_args.args[1]
         self.assertEqual([item.file for item in items], ["blank", "branded"])
+
+    @override_settings(
+        LLM_PROVIDERS=[{"name": "test", "base_url": "https://example.invalid", "api_key": "test", "model": "test"}],
+        CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                            "LOCATION": "public-ad-test"}},
+    )
+    def test_public_ad_uses_ai_without_embeddings_and_can_opt_out(self):
+        message = IncomingMessage("eitaa", "source", "channel", "10",
+                                  text="فرصتی برای یادگیری از راه دور", source_mode="eitaa_public")
+        ctx = Context(self.rule, message)
+        response = httpx.Response(200, json={
+            "choices": [{"message": {"content": json.dumps({"ad": True, "confidence": 0.9})}}],
+        })
+        with (patch("intelligence.llm._http.post", return_value=response) as post,
+              patch.object(Context, "get_fp") as fingerprint):
+            with self.assertRaisesRegex(Skip, "ad_llm"):
+                ads.run(ctx)
+            post.assert_called_once()
+            prompt = post.call_args.kwargs["json"]["messages"][-1]["content"]
+            self.assertIn(message.text, prompt)
+            self.assertIn(self.destination.title, prompt)
+            post.reset_mock()
+            self.rule.use_llm = False
+            ads.run(ctx)
+            post.assert_not_called()
+            fingerprint.assert_not_called()
+
+    def test_replaces_detected_source_logo_in_public_photo(self):
+        logo = Image.new("RGB", (72, 48), "#252525")
+        draw = ImageDraw.Draw(logo)
+        draw.polygon([(8, 41), (32, 4), (61, 43)], fill="#fbfbfb")
+        draw.rectangle((50, 5, 65, 16), fill="#a0a0a0")
+        Branding.objects.create(channel=self.source, logo=ContentFile(png(logo), "source.png"))
+        replacement = Image.new("RGBA", (60, 30))
+        ImageDraw.Draw(replacement).rectangle((25, 10, 34, 19), fill="#ff0000")
+        Branding.objects.create(channel=self.destination, apply_logo=True,
+                                logo=ContentFile(png(replacement), "destination.png"))
+        photo = Image.new("RGB", (360, 240), "#adc4a0")
+        photo.paste(logo, (80, 60))
+        message = IncomingMessage("eitaa", "source", "channel", "10",
+                                  media_type=MediaType.PHOTO, source_mode="eitaa_public")
+        ctx = Context(CopyRule.objects.select_related("source__branding", "destination__branding")
+                      .get(pk=self.rule.pk), message)
+        with patch("platforms.eitaa.public_preview.download_media", return_value=png(photo)):
+            data = prepare_item(ctx, Mock(), MediaType.PHOTO, "preview-photo")
+        self.assertEqual(len(ctx.logo_matches), 1)
+        with Image.open(BytesIO(data)) as result:
+            red, green, _ = result.getpixel((116, 84))
+            self.assertGreater(red - green, 100)
+            for actual, expected in zip(result.getpixel((90, 68)), (173, 196, 160)):
+                self.assertAlmostEqual(actual, expected, delta=20)
+
+    def test_public_source_admin_saves_watch_setting_and_owner_scoped_ad_keyword(self):
+        call_command("setup_groups", verbosity=0)
+        user = self.source.owner
+        user.is_staff = True
+        user.save(update_fields=["is_staff"])
+        user.groups.add(Group.objects.get(name="customers"))
+        self.client.force_login(user)
+        bot = Bot.objects.create(owner=user, platform="eitaa", name="Eitaa", token="test")
+        data = {"title": "Public source", "bot": bot.pk, "external_id": "@example",
+                "source_mode": Channel.SourceMode.EITAA_PUBLIC, "watch_public": "on",
+                "branding-TOTAL_FORMS": 1, "branding-INITIAL_FORMS": 0, "branding-0-logo_position": "br"}
+        response = self.client.post(reverse("admin:bots_channel_add"), data)
+        self.assertRedirects(response, reverse("admin:bots_channel_changelist"))
+        channel = bot.channels.get()
+        self.assertIsNotNone(channel.watch_started_at)
+        data.pop("watch_public")
+        data.update({
+            "signature_patterns-TOTAL_FORMS": 0, "signature_patterns-INITIAL_FORMS": 0,
+            "keywords-TOTAL_FORMS": 0, "keywords-INITIAL_FORMS": 0,
+            "adkeyword_set-TOTAL_FORMS": 1, "adkeyword_set-INITIAL_FORMS": 0,
+            "adkeyword_set-0-keyword": "رزرو تبلیغ",
+        })
+        response = self.client.post(reverse("admin:bots_channel_change", args=[channel.pk]), data)
+        self.assertRedirects(response, reverse("admin:bots_channel_changelist"))
+        channel.refresh_from_db()
+        self.assertIsNone(channel.watch_started_at)
+        self.assertTrue(AdKeyword.objects.filter(owner=user, channel=channel, keyword="رزرو تبلیغ").exists())
+        response = self.client.get(reverse("admin:routing_copyrule_add"))
+        channels = response.context["adminform"].form.fields["destination"].queryset
+        self.assertNotIn(channel, channels)
+        self.assertIn(self.destination, channels)
 
     def test_public_album_spools_uploads_and_closes_files_even_on_failure(self):
         message = IncomingMessage(

@@ -2,7 +2,7 @@
 
 Run `python manage.py migrate` before setting up these sources. Set the source channel's **روش دریافت پیام** setting in Django admin or the channel menu. Use its public `@username` and create a copy rule pointing to a channel where your destination bot can publish. Use sources that allow you to republish their posts.
 
-For the Telegram account reader and the Bale and Eitaa public previews, select **شروع پایش عمومی از همین حالا** in the Django Channels list, or turn on **پایش عمومی** in the control bot. Only posts published after you start watching are eligible. Stopping and restarting sets a new cutoff.
+For the Telegram account reader and the Bale and Eitaa public previews, turn on **پایش پیام‌های جدید** in the source channel's form. You can also use **شروع پایش عمومی از همین حالا** in the Channels list or **پایش عمومی** in the control bot. Only posts published after you enable watching and create an active copy rule are eligible. Stopping and restarting sets a new cutoff.
 
 ## Telegram account reader
 
@@ -31,4 +31,8 @@ Choose **پیش‌نمایش عمومی ایتا**, enter the channel’s public
 
 The watcher reads the recent window at `https://eitaa.com/<username>`. It copies text and attachments served by the preview and includes a link for media that Eitaa opens in the app. A busy channel can publish more posts between checks than the preview shows.
 
-Public sources use the original post ID to avoid duplicate copies. They apply configured signature patterns and ad keywords locally.
+Public sources use the original post ID to avoid duplicate copies. In the source channel's form, use **الگوهای امضا (دستی)** for footers to remove and **کلمات تبلیغاتی** for phrases that should skip the whole post.
+
+Enable **حذف تبلیغات** and **استفاده از هوش مصنوعی** in the copy rule to classify text with a language model. Configure `GEMINI_API_KEY` and `GEMINI_MODEL`, `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`, or `CUSTOM_BASE_URL`, `CUSTOM_API_KEY`, and `CUSTOM_MODEL` in the server's environment. The rule form shows whether a provider is configured. The worker applies the local checks if the provider is unavailable or its daily budget is exhausted.
+
+Upload up to four reference logos in the source's **برندینگ** section. Upload your logo in the destination's **لوگو** field and turn on **درج لوگو روی تصاویر**. For a matching photo, Copylover fills the detected region from surrounding pixels and places the destination logo there. The quality depends on the background. Photos without a match get the logo at the selected position.

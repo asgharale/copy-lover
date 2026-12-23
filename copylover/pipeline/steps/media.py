@@ -4,7 +4,7 @@ from tempfile import TemporaryFile
 from typing import BinaryIO
 
 from asgiref.sync import async_to_sync
-from PIL import Image
+from PIL import Image, ImageOps
 
 from platforms.base import MediaType
 from platforms.registry import get_client
@@ -13,22 +13,29 @@ log = logging.getLogger(__name__)
 
 
 def apply_logo(image_bytes: bytes, logo_file: str | BinaryIO, position: str,
-               scale: float = 0.18, margin: float = 0.025) -> bytes:
+               scale: float = 0.18, margin: float = 0.025, *, matches=()) -> bytes:
     with Image.open(io.BytesIO(image_bytes)) as image:
-        base = image.convert("RGBA")
+        ImageOps.exif_transpose(image, in_place=True)
+        base = image.convert("RGB")
     with Image.open(logo_file) as image:
+        ImageOps.exif_transpose(image, in_place=True)
         logo = image.convert("RGBA")
-    w = max(1, int(base.width * scale))
-    h = max(1, int(logo.height * w / logo.width))
-    logo = logo.resize((w, h), Image.LANCZOS)
-    m = int(base.width * margin)
-    horiz = "l" if position in ("tl", "bl") else "r" if position in ("tr", "br") else "c"
-    vert = "t" if position in ("tl", "tr") else "b" if position in ("bl", "br") else "c"
-    x = {"l": m, "r": base.width - w - m, "c": (base.width - w) // 2}[horiz]
-    y = {"t": m, "b": base.height - h - m, "c": (base.height - h) // 2}[vert]
-    base.alpha_composite(logo, (max(0, min(x, base.width - w)), max(0, min(y, base.height - h))))
+    replaced = False
+    if matches:
+        from intelligence.logos import replace_logos
+
+        replaced = replace_logos(base, logo, matches)
+    if not replaced:
+        logo = ImageOps.contain(logo, (max(1, int(base.width * scale)), base.height), Image.Resampling.LANCZOS)
+        w, h = logo.size
+        m = int(base.width * margin)
+        horiz = "l" if position in ("tl", "bl") else "r" if position in ("tr", "br") else "c"
+        vert = "t" if position in ("tl", "tr") else "b" if position in ("bl", "br") else "c"
+        x = {"l": m, "r": base.width - w - m, "c": (base.width - w) // 2}[horiz]
+        y = {"t": m, "b": base.height - h - m, "c": (base.height - h) // 2}[vert]
+        base.paste(logo, (max(0, min(x, base.width - w)), max(0, min(y, base.height - h))), logo)
     out = io.BytesIO()
-    base.convert("RGB").save(out, "JPEG", quality=92)
+    base.save(out, "JPEG", quality=92)
     return out.getvalue()
 
 
@@ -42,7 +49,7 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
     eitaa_preview = ctx.msg.source_mode == src.SourceMode.EITAA_PUBLIC
     is_photo = media_type == MediaType.PHOTO
     wants_logo = bool(is_photo and branding and branding.apply_logo and branding.logo)
-    source_branding = getattr(src, "branding", None) if is_photo and not account_source else None
+    source_branding = getattr(src, "branding", None) if is_photo else None
     references = list(source_branding.logo_references()) if source_branding else []
     same_bot = not (account_source or bale_preview or eitaa_preview) and src.bot_id == dst.bot_id
     if same_bot and not (wants_logo or references):
@@ -78,19 +85,19 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
         if not (wants_logo or references):
             return output
         data = output.read()
+    matches = []
     if references:
         try:
             from intelligence.logos import find_logos
 
-            ctx.logo_matches.extend(
-                {"image": image_index, **match} for match in find_logos(data, references)
-            )
+            matches = find_logos(data, references)
+            ctx.logo_matches.extend({"image": image_index, **match} for match in matches)
         except Exception:
             log.exception("Logo detection failed")
     if wants_logo:
         try:
             with branding.logo.storage.open(branding.logo.name, "rb") as logo:
-                data = apply_logo(data, logo, branding.logo_position)
+                data = apply_logo(data, logo, branding.logo_position, matches=matches)
         except Exception:
             log.exception("logo overlay failed; sending original image")
     if same_bot and not wants_logo:

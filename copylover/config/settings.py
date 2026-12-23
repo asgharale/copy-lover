@@ -235,6 +235,8 @@ LOGGING = {
     "disable_existing_loggers": False,
     "handlers": {"console": {"class": "logging.StreamHandler"}},
     "root": {"handlers": ["console"], "level": "INFO"},
+    # Eitaayar puts its bot token in the URL, which httpx logs at INFO.
+    "loggers": {"httpx": {"level": "WARNING"}},
 }
 
 BALE_BOT_TOKEN = os.environ.get("BALE_BOT_TOKEN", "")

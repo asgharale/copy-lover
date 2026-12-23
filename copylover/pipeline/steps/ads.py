@@ -64,19 +64,17 @@ def run(ctx):
     for kw in [*BUILTIN_KEYWORDS, *custom]:
         if _contains(norm, kw):
             raise Skip(f"ad_keyword:{kw}"[:100])
-    if ctx.msg.source_mode != "bot":
-        return
-
     has_link = bool(_JOIN_LINK.search(ctx.text))
     signals = len(_SIGNALS.findall(norm)) + int(has_link) + int(bool(_foreign_mentions(ctx)))
-    fp = ctx.get_fp() if len(norm) >= settings.DEDUP_MIN_CHARS else None
+    direct = ctx.msg.source_mode == "bot"
+    fp = ctx.get_fp() if direct and len(norm) >= settings.DEDUP_MIN_CHARS else None
     sim = _nearest_ad(ctx, fp) if fp else 0.0
     if sim >= AD_SIMILAR:
         raise Skip(f"ad_similar:{sim:.2f}")
-    if signals == 0 and sim < AD_GREY:
+    if direct and signals == 0 and sim < AD_GREY:
         return
 
-    # suspicious: ask the LLM; without one, only act on strong signals (copying an ad is the worse mistake)
+    # Public previews have no embedding history. Let the model catch ads without obvious keywords.
     if rule.use_llm and llm.enabled():
         res = judges.judge_ad(ctx.text, rule.destination.title, rule.destination.topic)
         if res is not None:
@@ -85,6 +83,7 @@ def run(ctx):
                 if conf >= 0.85 and fp:
                     _remember(ctx, fp)
                 raise Skip("ad_llm")
-            return
+            if direct or conf >= 0.6:
+                return
     if has_link or signals >= 2:
         raise Skip("ad_signals")
