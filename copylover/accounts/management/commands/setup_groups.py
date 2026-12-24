@@ -12,6 +12,7 @@ class Command(BaseCommand):
             perms = perms.exclude(codename__endswith=suffix)
         perms = perms.exclude(codename__in=[
             "add_messagelog", "change_messagelog", "delete_messagelog",
+            "add_adapproval", "change_adapproval",
             "add_linestat", "add_pendingshare", "delete_pendingshare"])
         acct = Permission.objects.filter(content_type__app_label="accounts",
                                          codename__in=["change_account", "view_account", "add_chatidentity",

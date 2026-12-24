@@ -1,4 +1,5 @@
 import re
+from hashlib import sha256
 
 from django.conf import settings
 from django.db.models import Q
@@ -7,7 +8,7 @@ from pgvector.django import CosineDistance
 from core.text import normalize
 from intelligence import judges, llm
 from intelligence.models import AdExample
-from routing.models import AdKeyword
+from routing.models import AdApproval, AdKeyword
 from ..context import Skip
 
 AD_SIMILAR = 0.88     # as close as this to a known ad: skip without asking anyone
@@ -27,6 +28,11 @@ _SIGNALS = re.compile(
 def _contains(norm_text: str, keyword: str) -> bool:
     kw = normalize(keyword)
     return bool(kw) and re.search(rf"(?<!\w){re.escape(kw)}(?!\w)", norm_text) is not None
+
+
+def approval_key(text):
+    normalized = normalize(text)
+    return sha256(normalized.encode("utf-8")).hexdigest() if normalized else ""
 
 
 def _foreign_mentions(ctx) -> list[str]:
@@ -64,6 +70,9 @@ def run(ctx):
     for kw in [*BUILTIN_KEYWORDS, *custom]:
         if _contains(norm, kw):
             raise Skip(f"ad_keyword:{kw}"[:100])
+    key = approval_key(ctx.msg.text)
+    if key and AdApproval.objects.filter(rule=rule, fingerprint=key).exists():
+        return
     has_link = bool(_JOIN_LINK.search(ctx.text))
     signals = len(_SIGNALS.findall(norm)) + int(has_link) + int(bool(_foreign_mentions(ctx)))
     direct = ctx.msg.source_mode == "bot"

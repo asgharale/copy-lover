@@ -1,6 +1,6 @@
 from platforms.base import MediaType
 from .context import Skip
-from .steps import ads, clean_text, signatures
+from .steps import ads, branding, clean_text, signatures
 
 
 def analyze_text(ctx, *, approved_ad=False) -> None:
@@ -11,3 +11,9 @@ def analyze_text(ctx, *, approved_ad=False) -> None:
     clean_text.run(ctx)
     if ctx.msg.media_type == MediaType.NONE and not ctx.text.strip():
         raise Skip("empty_after_strip")
+
+
+def format_for_destination(ctx):
+    clean_text.run(ctx)
+    branding.run(ctx)
+    clean_text.run(ctx)

@@ -4,6 +4,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect
+from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils.html import format_html
 from django.utils import timezone
@@ -13,7 +14,23 @@ from bots.models import Channel
 from core.admin import OwnerScopedAdmin
 from intelligence import feedback
 from intelligence.llm import enabled as ai_enabled
-from .models import AdKeyword, CopyRule, MessageLog, SignaturePattern
+from pipeline.context import Context, Skip
+from pipeline.runner import analyze_text, format_for_destination
+from pipeline.steps import filters
+from pipeline.steps.ads import approval_key
+from pipeline.steps.publish import split_text
+from platforms.base import IncomingMessage, MediaType
+from platforms.registry import get_client_class
+from .models import AdApproval, AdKeyword, CopyRule, MessageLog, SignaturePattern
+
+
+class RulePreviewForm(forms.Form):
+    text = forms.CharField(label="متن یا کپشن نمونه", widget=forms.Textarea(attrs={"rows": 6}),
+                           max_length=16000, required=False)
+    media_type = forms.ChoiceField(label="نوع فایل همراه", choices=[
+        (MediaType.NONE, "بدون فایل"), (MediaType.PHOTO, "عکس"),
+        (MediaType.VIDEO, "ویدیو"), (MediaType.DOCUMENT, "سند"),
+    ])
 
 
 class CopyRuleAdminForm(forms.ModelForm):
@@ -28,7 +45,8 @@ class CopyRuleAdminForm(forms.ModelForm):
 @admin.register(CopyRule)
 class CopyRuleAdmin(OwnerScopedAdmin):
     form = CopyRuleAdminForm
-    list_display = ("source", "destination", "mode", "dedup_policy", "is_active")
+    list_display = ("source", "destination", "mode", "dedup_policy", "is_active", "preview_link")
+    change_form_template = "admin/rule_change.html"
     list_filter = ("mode", "dedup_policy", "is_active")
     list_editable = ("is_active",)
     fieldsets = (
@@ -38,6 +56,43 @@ class CopyRuleAdmin(OwnerScopedAdmin):
                                         "dedup_threshold"), "classes": ("collapse",)}),
     )
     readonly_fields = ("ai_status",)
+
+    def get_urls(self):
+        return [path("<int:pk>/preview/", self.admin_site.admin_view(self.preview),
+                     name="preview_copyrule")] + super().get_urls()
+
+    @admin.display(description="پیش‌نمایش")
+    def preview_link(self, obj):
+        return format_html('<a href="{}">آزمایش قانون</a>', reverse("admin:preview_copyrule", args=[obj.pk]))
+
+    def preview(self, request, pk):
+        rule = get_object_or_404(self.get_queryset(request), pk=pk)
+        if not self.has_view_or_change_permission(request, rule):
+            raise PermissionDenied
+        form = RulePreviewForm(request.POST if request.method == "POST" else None,
+                               initial={"media_type": MediaType.NONE})
+        result = None
+        if form.is_valid():
+            msg = IncomingMessage(rule.source.bot.platform, rule.source.external_id, "channel", "preview",
+                                  source_mode=rule.source.source_mode, **form.cleaned_data)
+            ctx = Context(rule, msg, fp_failed=True)
+            rule.use_llm = False
+            try:
+                filters.run(ctx)
+                analyze_text(ctx)
+                format_for_destination(ctx)
+            except Skip as exc:
+                result = {"blocked": exc.reason.startswith("ad_"), "skipped": True}
+            else:
+                client = get_client_class(rule.destination.bot.platform)
+                has_media = msg.media_type != MediaType.NONE and rule.mode != CopyRule.Mode.CLEAN_TEXT
+                caption = ctx.text if has_media and len(ctx.text) <= client.caption_limit else None
+                result = {"parts": [] if caption is not None or not ctx.text else split_text(ctx.text, client.text_limit),
+                          "caption": caption, "has_media": has_media}
+        return TemplateResponse(request, "admin/rule_preview.html", {
+            **self.admin_site.each_context(request), "title": "پیش‌نمایش قانون کپی",
+            "rule": rule, "form": form, "result": result,
+        })
 
     @admin.display(description="وضعیت هوش مصنوعی سرور")
     def ai_status(self, obj):
@@ -77,6 +132,20 @@ class AdKeywordAdmin(OwnerScopedAdmin):
         return False if self._locked(request, obj) else super().has_delete_permission(request, obj)
 
 
+@admin.register(AdApproval)
+class AdApprovalAdmin(OwnerScopedAdmin):
+    owner_lookup = "rule__owner"
+    list_display = ("rule", "sample", "created_at")
+    readonly_fields = ("rule", "sample", "created_at")
+    search_fields = ("sample",)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
 class AdReviewFilter(admin.SimpleListFilter):
     title = "بازبینی تبلیغات"
     parameter_name = "review"
@@ -94,7 +163,7 @@ class AdReviewFilter(admin.SimpleListFilter):
 class MessageLogAdmin(OwnerScopedAdmin):
     owner_lookup = "rule__owner"
     list_display = ("rule", "preview", "status", "skip_description", "review_link", "created_at")
-    list_filter = (AdReviewFilter, "status")
+    list_filter = (AdReviewFilter, "status", "created_at")
     ordering = ("-created_at",)
     change_form_template = "admin/message_review.html"
     search_fields = ("preview",)
@@ -119,12 +188,8 @@ class MessageLogAdmin(OwnerScopedAdmin):
         })
 
     def approve_ad(self, request, pk):
-        from pipeline.context import Context, Skip
-        from pipeline.runner import analyze_text
         from pipeline.services import current_source
-        from pipeline.steps import filters
         from pipeline.tasks import publish_message
-        from platforms.base import IncomingMessage
 
         if not self.has_view_permission(request) or not request.user.has_perm("routing.change_copyrule"):
             raise PermissionDenied
@@ -148,6 +213,8 @@ class MessageLogAdmin(OwnerScopedAdmin):
             except Skip:
                 self.message_user(request, "با تنظیمات فعلی، محتوایی برای ارسال باقی نماند.", messages.WARNING)
                 return back
+            key = approval_key(msg.text)
+            remember = request.POST.get("remember") == "1" and key and not log.skip_reason.startswith("ad_keyword:")
             log.status = "pending"
             log.review_data = None
             log.save(update_fields=["status", "review_data", "updated_at"])
@@ -158,6 +225,8 @@ class MessageLogAdmin(OwnerScopedAdmin):
                 status="skipped", review_data=data, updated_at=timezone.now())
             self.message_user(request, "اتصال به صف ارسال برقرار نشد. دوباره تلاش کنید.", messages.ERROR)
             return back
+        if remember:
+            AdApproval.objects.get_or_create(rule=rule, fingerprint=key, defaults={"sample": msg.text[:400]})
         self.message_user(request, "پیام برای انتشار به صف رفت. نتیجه را در گزارش پیام‌ها ببینید.")
         return back
 

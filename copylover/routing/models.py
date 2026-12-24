@@ -104,6 +104,18 @@ class AdKeyword(TimeStampedModel):
         return self.keyword
 
 
+class AdApproval(TimeStampedModel):
+    rule = models.ForeignKey(CopyRule, on_delete=models.CASCADE, related_name="ad_approvals",
+                             verbose_name="قانون کپی")
+    fingerprint = models.CharField(max_length=64, editable=False)
+    sample = models.CharField("نمونه متن", max_length=400)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=("rule", "fingerprint"), name="unique_ad_approval")]
+        verbose_name = "استثنای تبلیغ"
+        verbose_name_plural = "استثناهای تبلیغ"
+
+
 class MessageLog(TimeStampedModel):
     OWNER_LOOKUP = "rule__owner"
 

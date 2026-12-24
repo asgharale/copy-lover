@@ -1,5 +1,8 @@
 {% extends "admin/index.html" %}
 
+{% block coltype %}{% if customer_navigation %}colM{% else %}{{ block.super }}{% endif %}{% endblock %}
+{% block sidebar %}{% if not customer_navigation %}{{ block.super }}{% endif %}{% endblock %}
+
 {% block content %}
 {% if stats %}
 <section class="copylover-report">
@@ -23,5 +26,34 @@
   {% endfor %}
 </nav>
 {% endif %}
-{{ block.super }}
+{% if stats %}
+<section class="copylover-report">
+  <h2>گزارش روزانهٔ کانال‌ها</h2>
+  <p>هفت روز اخیر به وقت تهران. هر ردیف وضعیت فعلی پیام‌های دریافت‌شده در آن روز و مسیر را نشان می‌دهد.</p>
+  {% if daily %}
+  <div class="copylover-table">
+    <table>
+      <thead><tr>
+        <th scope="col">روز</th><th scope="col">مبدأ</th><th scope="col">مقصد</th>
+        <th scope="col">کل</th><th scope="col">کپی شده</th><th scope="col">رد شده</th>
+        <th scope="col">در جریان</th><th scope="col">ناموفق</th>
+      </tr></thead>
+      <tbody>
+      {% for row in daily %}
+      <tr>
+        <td><a href="{{ row.url }}">{{ row.day|date:"Y/m/d" }}</a></td>
+        <td>{{ row.rule__source__title }}</td><td>{{ row.rule__destination__title }}</td>
+        <td>{{ row.total }}</td><td>{{ row.copied }}</td><td>{{ row.skipped }}</td>
+        <td>{{ row.pending }}</td><td>{{ row.failed }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p>در این بازه پیامی ثبت نشده است.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% if not customer_navigation %}{{ block.super }}{% endif %}
 {% endblock %}

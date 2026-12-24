@@ -36,13 +36,17 @@
     grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
     gap: .6rem;
 }
-.copylover-report a {
+.copylover-report nav a {
     background: var(--darkened-bg);
     padding: .9rem;
     border-radius: .5rem;
     border: 1px solid var(--hairline-color);
 }
-.copylover-report a:last-child { border-color: var(--primary); }
-.copylover-report a:hover { border-color: var(--link-fg); }
+.copylover-report nav a:last-child { border-color: var(--primary); }
+.copylover-report nav a:hover { border-color: var(--link-fg); }
 .copylover-report strong { display: block; font-size: 1.55rem; margin-bottom: .4rem; }
 .copylover-report p { margin: .8rem 0 1.5rem; color: var(--body-quiet-color); }
+.copylover-table { overflow-x: auto; margin-block-end: 1.5rem; }
+.copylover-table table { width: 100%; }
+.copylover-table td, .copylover-table th { white-space: nowrap; }
+.copylover-report pre { white-space: pre-wrap; overflow-wrap: anywhere; }

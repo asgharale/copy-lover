@@ -17,7 +17,7 @@ from bots.models import Bot, Branding, Channel
 from intelligence.models import ChannelKeyword
 from intelligence.signatures import channel_hints
 from platforms.base import IncomingMessage, MediaType, SentMessage
-from routing.models import AdKeyword, CopyRule, MessageLog
+from routing.models import AdApproval, AdKeyword, CopyRule, MessageLog
 
 from .tasks import analyze_message, publish_message
 from .context import Context, Skip
@@ -41,6 +41,57 @@ def png(image):
     },
 )
 class ChannelAnalysisTests(TestCase):
+    def test_customer_daily_stats_link_to_scoped_message_log(self):
+        user = self.source.owner
+        call_command("setup_groups")
+        user.is_staff = True
+        user.save()
+        user.groups.add(Group.objects.get(name="customers"))
+        MessageLog.objects.create(rule=self.rule, source_message_id="daily-copied", status="copied")
+        MessageLog.objects.create(rule=self.rule, source_message_id="daily-failed", status="failed")
+        self.client.force_login(user)
+        dashboard = self.client.get(reverse("admin:index"))
+        self.assertNotContains(dashboard, "recent-actions-module")
+        self.assertNotContains(dashboard, "آمار خطوط")
+        row, = dashboard.context["daily"]
+        self.assertEqual((row["copied"], row["failed"]), (1, 1))
+        logs = self.client.get(row["url"])
+        self.assertEqual(logs.status_code, 200)
+        self.assertEqual(logs.context["cl"].result_count, 2)
+
+    def test_remembered_ad_correction_applies_only_to_that_rule(self):
+        source = self.source
+        source.source_mode = "bale_forward"
+        source.save(update_fields=["source_mode"])
+        message = IncomingMessage("bale", "@source", "channel", "234", source_mode="bale_forward",
+                                  text="گزارش قیمت و تخفیف بازار")
+        analyze_message(self.rule.pk, message.to_dict())
+        log = MessageLog.objects.get(rule=self.rule)
+        self.assertEqual(log.skip_reason, "ad_signals")
+        self.client.force_login(get_user_model().objects.create_superuser("review-admin"))
+        with patch("pipeline.tasks.publish_message.delay"):
+            self.client.post(reverse("admin:approve_ad", args=[log.pk]), {"remember": "1"})
+        self.assertTrue(AdApproval.objects.filter(rule=self.rule).exists())
+        analyze_text(Context(self.rule, message))
+        other_destination = Channel.objects.create(bot=source.bot, title="Other", external_id="-1003")
+        other_rule = CopyRule.objects.create(source=source, destination=other_destination)
+        with self.assertRaisesRegex(Skip, "ad_signals"):
+            analyze_text(Context(other_rule, message))
+        AdKeyword.objects.create(owner=source.owner, channel=source, keyword="بازار")
+        with self.assertRaisesRegex(Skip, "ad_keyword"):
+            analyze_text(Context(self.rule, message))
+
+    def test_preview_uses_saved_inactive_rule_without_sending(self):
+        admin = get_user_model().objects.create_superuser("preview-admin")
+        self.client.force_login(admin)
+        CopyRule.objects.filter(pk=self.rule.pk).update(is_active=False, mode="clean_text")
+        with patch("pipeline.tasks.publish_message.delay") as publish:
+            response = self.client.post(reverse("admin:preview_copyrule", args=[self.rule.pk]),
+                                        {"text": "خبر https://example.com", "media_type": "photo"})
+        self.assertEqual(response.context["result"], {"parts": ["خبر"], "caption": None, "has_media": False})
+        publish.assert_not_called()
+        self.assertFalse(MessageLog.objects.exists())
+
     @classmethod
     def setUpTestData(cls):
         user = get_user_model().objects.create_user("owner")

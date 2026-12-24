@@ -1,0 +1,23 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p><a href="{% url 'admin:routing_copyrule_change' rule.pk %}">{{ rule }}</a></p>
+<p>با تنظیمات ذخیره‌شده، حتی اگر قانون خاموش باشد، متن نمونه را امتحان کنید. این پیش‌نمایش بدون انتشار، پردازش تصویر، بررسی تکرار یا فراخوانی هوش مصنوعی انجام می‌شود.</p>
+<form method="post">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <button type="submit" class="button">نمایش نتیجه</button>
+</form>
+{% if result %}
+<section class="copylover-report" aria-live="polite">
+  <h2>خروجی پیش‌نمایش</h2>
+  {% if result.skipped %}
+    {% if result.blocked %}<p>فیلتر تبلیغات محلی این نمونه را رد کرد.</p>
+    {% else %}<p>با قالب انتخابی، محتوایی برای ارسال باقی نماند.</p>{% endif %}
+  {% else %}
+    {% if result.has_media %}<p>فایل همراه ارسال می‌شود.</p>{% endif %}
+    {% if result.caption %}<pre dir="auto">{{ result.caption }}</pre>{% endif %}
+    {% for part in result.parts %}<pre dir="auto">{{ part }}</pre>{% endfor %}
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

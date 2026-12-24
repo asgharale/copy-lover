@@ -1,6 +1,23 @@
+from datetime import datetime, time, timedelta
+from urllib.parse import urlencode
+
 from django.contrib.admin import AdminSite
 from django.contrib.admin.apps import AdminConfig
 from django.db.models import Count, Q
+from django.db.models.functions import TruncDate
+from django.utils import timezone
+
+
+CUSTOMER_MODELS = {
+    ("bots", "Bot"), ("bots", "Channel"), ("routing", "CopyRule"),
+    ("routing", "MessageLog"), ("routing", "AdKeyword"), ("routing", "AdApproval"), ("routing", "SignaturePattern"),
+    ("intelligence", "ChannelKeyword"), ("intelligence", "PendingShare"), ("accounts", "Account"),
+}
+
+
+def customer_navigation(request):
+    user = request.user
+    return user.is_authenticated and not user.is_superuser and user.groups.filter(name="customers").exists()
 
 
 PAGE_HELP = {
@@ -11,6 +28,7 @@ PAGE_HELP = {
     "routing_copyrule": "هر قانون یک مبدأ را به یک مقصد وصل می‌کند. برای نگه داشتن کپشن عکس بدون فایل، گزینهٔ «متن و کپشن، بدون لینک و رسانه» را انتخاب کنید.",
     "routing_messagelog": "نتیجهٔ هر تلاش را اینجا ببینید. در «تبلیغات قابل بازبینی» پیام را باز کنید و اگر اشتباه رد شده، آن را برای انتشار تأیید کنید.",
     "routing_adkeyword": "وجود این عبارت در متن باعث رد کل پیام می‌شود. برای تغییر بخشی از متن، از کلمات کلیدی کانال استفاده کنید.",
+    "routing_adapproval": "متن‌های تأییدشده برای همان قانون از تشخیص خودکار عبور می‌کنند. با حذف هر استثنا، بررسی عادی از سر گرفته می‌شود.",
     "routing_signaturepattern": "یک عبارت ثابت از امضای مبدأ بنویسید. با روشن بودن جایگزینی امضا، خط حاوی آن از پیام چندخطی حذف می‌شود.",
     "intelligence_channelkeyword": "برای هر مبدأ تا ۱۰ مورد ثبت کنید. مثلاً «خبر فوری» را به «آخرین خبر» تبدیل کنید. جایگزین خالی یعنی حذف. برای همهٔ لینک‌ها، کادر عبارت را خالی بگذارید.",
     "intelligence_linestat": "خطوط تکراری پیام‌های مستقیم را بررسی و مشخص کنید کدام خط امضا یا بخشی از متن اصلی است.",
@@ -36,6 +54,7 @@ class CopyloverAdminSite(AdminSite):
 
     def each_context(self, request):
         context = super().each_context(request)
+        context["customer_navigation"] = customer_navigation(request)
         name = request.resolver_match.url_name if request.resolver_match else ""
         key = name.rsplit("_", 1)[0] if "_" in name else name
         context["page_help"] = PAGE_HELP.get(key, "از منوی مدیریت به ربات‌ها، کانال‌ها، قوانین کپی و گزارش‌ها دسترسی دارید.")
@@ -43,6 +62,11 @@ class CopyloverAdminSite(AdminSite):
 
     def get_app_list(self, request, app_label=None):
         apps = super().get_app_list(request, app_label)
+        if customer_navigation(request):
+            for app in apps:
+                app["models"] = [model for model in app["models"]
+                                 if (app["app_label"], model["object_name"]) in CUSTOMER_MODELS]
+            apps = [app for app in apps if app["models"]]
         labels = {
             "bots": "ربات‌ها و کانال‌ها",
             "routing": "قوانین کپی و گزارش‌ها",
@@ -63,12 +87,18 @@ class CopyloverAdminSite(AdminSite):
             ("routing", "CopyRule"): ("۳. قانون کپی", "برای هر مبدأ، مقصد و فیلترهای کپی را تعیین کنید.", "ساخت قانون"),
             ("routing", "MessageLog"): ("گزارش پیام‌ها", "پیام‌های کپی‌شده، ردشده و خطاها را بررسی کنید.", ""),
             ("intelligence", "ChannelKeyword"): ("کلمات و لینک‌ها", "برای هر مبدأ، عبارت‌های دلخواه را حذف یا جایگزین کنید.", "افزودن عبارت"),
+            ("routing", "AdKeyword"): ("فیلتر تبلیغات", "عبارت‌هایی را ثبت کنید که کل پیام را رد می‌کنند.", "افزودن عبارت تبلیغاتی"),
+            ("routing", "AdApproval"): ("استثناهای تبلیغ", "متن‌هایی را که برای همین قانون تأیید کرده‌اید مرور کنید.", ""),
+            ("routing", "SignaturePattern"): ("امضای پیام", "خط‌های ثابت انتهای پیام را حذف کنید.", "افزودن الگو"),
+            ("intelligence", "PendingShare"): ("خبرهای تکراری", "خبرهای مشابه را بررسی کنید.", ""),
+            ("accounts", "Account"): ("حساب من", "اطلاعات حساب و پیام‌رسان‌ها را مدیریت کنید.", ""),
         }
         allowed = {(app["app_label"], model["object_name"]): model
                    for app in self.get_app_list(request) for model in app["models"] if model["admin_url"]}
         links = [(title, hint, allowed[key]["admin_url"], add_label, allowed[key].get("add_url"))
                  for key, (title, hint, add_label) in shortcuts.items() if key in allowed]
         stats = []
+        daily = []
         if ("routing", "MessageLog") in allowed:
             from routing.models import MessageLog
             logs = self.get_model_admin(MessageLog).get_queryset(request)
@@ -80,7 +110,24 @@ class CopyloverAdminSite(AdminSite):
             stats.extend((label, totals[value], f"{url}?status__exact={value}")
                          for value, label in MessageLog.Status.choices)
             stats.append(("تبلیغات قابل بازبینی", totals["ads"], url + "?review=ads"))
-        return super().index(request, {"copylover_shortcuts": links, "stats": stats, **(extra_context or {})})
+            first_day = timezone.localdate() - timedelta(days=6)
+            start = timezone.make_aware(datetime.combine(first_day, time.min))
+            daily = list(logs.filter(created_at__gte=start).annotate(day=TruncDate("created_at"))
+                         .values("day", "rule_id", "rule__source__title", "rule__destination__title")
+                         .annotate(total=Count("pk"), copied=Count("pk", filter=Q(status="copied")),
+                                   skipped=Count("pk", filter=Q(status="skipped")),
+                                   failed=Count("pk", filter=Q(status="failed")),
+                                   pending=Count("pk", filter=Q(status__in=["pending", "awaiting"])))
+                         .order_by("-day", "rule__source__title", "rule__destination__title", "rule_id"))
+            for row in daily:
+                day_start = timezone.make_aware(datetime.combine(row["day"], time.min))
+                next_start = timezone.make_aware(datetime.combine(row["day"] + timedelta(days=1), time.min))
+                row["url"] = url + "?" + urlencode({
+                    "rule__id__exact": row["rule_id"], "created_at__gte": day_start.isoformat(),
+                    "created_at__lt": next_start.isoformat(),
+                })
+        return super().index(request, {"copylover_shortcuts": links, "stats": stats,
+                                       "daily": daily, **(extra_context or {})})
 
 
 class CopyloverAdminConfig(AdminConfig):

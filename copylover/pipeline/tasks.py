@@ -21,9 +21,9 @@ from routing.models import CopyRule, MessageLog
 
 from .context import Awaiting, Context, Skip
 from .models import AlbumItem
-from .runner import analyze_text
+from .runner import analyze_text, format_for_destination
 from .services import current_source, find_channel
-from .steps import branding, clean_text, filters
+from .steps import filters
 from .steps import dedup as dedup_step
 from .steps.publish import publish
 
@@ -307,9 +307,7 @@ def publish_message(self, log_id: int, msg_data: dict, text: str, fp_id: int | N
     ctx = Context(log.rule, msg)
     ctx.text = text
     try:
-        clean_text.run(ctx)
-        branding.run(ctx)
-        clean_text.run(ctx)
+        format_for_destination(ctx)
         result = publish(ctx)
     except Skip as e:
         _set(log, S.SKIPPED, skip_reason=e.reason, error="")
@@ -355,8 +353,7 @@ def edit_message(rule_id: int, msg_data: dict) -> None:
     ctx = Context(rule, msg)
     try:
         analyze_text(ctx)
-        branding.run(ctx)
-        clean_text.run(ctx)
+        format_for_destination(ctx)
     except Skip:
         return
     try:

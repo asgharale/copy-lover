@@ -7,6 +7,9 @@
         <p>{{ original.review_data.message.text|linebreaksbr }}</p>
         <p>با تأیید، این پیام طبق تنظیمات فعلی قانون به {{ original.rule.destination }} ارسال می‌شود.</p>
         {% if can_approve %}
+          <label><input type="checkbox" name="remember" value="1" checked>
+            این متن را برای همین قانون به‌خاطر بسپار. کلمات صریح تبلیغاتی همچنان اعمال می‌شوند.
+          </label>
           <button type="submit" class="button" formmethod="post" formaction="{% url 'admin:approve_ad' original.pk %}">تبلیغ نیست، ارسال کن</button>
         {% endif %}
       </div>
