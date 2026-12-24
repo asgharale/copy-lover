@@ -126,6 +126,7 @@ class MessageLog(TimeStampedModel):
     removed_lines = models.JSONField("خطوط حذف‌شده", default=list, blank=True)
     logo_matches = models.JSONField("لوگوهای شناسایی‌شده", default=list, blank=True)
     preview = models.CharField("پیش‌نمایش", max_length=400, blank=True)
+    review_data = models.JSONField(null=True, editable=False)
 
     class Meta:
         unique_together = [("rule", "source_message_id")]

@@ -1,12 +1,17 @@
 {% extends "admin/index.html" %}
-{% load static %}
-
-{% block extrastyle %}
-{{ block.super }}
-<link rel="stylesheet" href="{% static 'admin/copylover.css' %}">
-{% endblock %}
 
 {% block content %}
+{% if stats %}
+<section class="copylover-report">
+  <h2>وضعیت پیام‌ها در همهٔ قوانین</h2>
+  <nav aria-label="گزارش بر اساس وضعیت">
+    {% for label, count, url in stats %}
+    <a href="{{ url }}"><strong>{{ count }}</strong>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <p>هر پیام برای هر قانون یک‌بار شمرده می‌شود. تبلیغات قابل بازبینی بخشی از پیام‌های ردشده‌اند.</p>
+</section>
+{% endif %}
 {% if copylover_shortcuts %}
 <nav class="copylover-shortcuts" aria-label="دسترسی سریع">
   {% for title, hint, url, add_label, add_url in copylover_shortcuts %}

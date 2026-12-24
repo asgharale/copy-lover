@@ -398,7 +398,8 @@ class KeywordSection(Section):
         keyword = values["keyword"].strip()
         item = ChannelKeyword(channel=ch, keyword=keyword)
         item.clean_fields()
-        return ChannelKeyword.objects.get_or_create(channel=ch, keyword=keyword)[0]
+        return ChannelKeyword.objects.get_or_create(
+            channel=ch, keyword=keyword, defaults={"kind": ChannelKeyword.Kind.HINT})[0]
 
 
 class SigPatternSection(Section):

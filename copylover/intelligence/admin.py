@@ -8,7 +8,9 @@ from .models import AdExample, ChannelKeyword, LineStat, PendingShare
 @admin.register(ChannelKeyword)
 class ChannelKeywordAdmin(OwnerScopedAdmin):
     owner_lookup = "channel__owner"
-    list_display = ("keyword", "channel")
+    fields = ("channel", "kind", "keyword", "replacement")
+    list_display = ("channel", "kind", "keyword", "replacement")
+    list_filter = ("kind",)
     search_fields = ("keyword",)
 
 

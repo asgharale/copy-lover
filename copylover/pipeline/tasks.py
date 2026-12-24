@@ -246,7 +246,11 @@ def analyze_message(self, rule_id: int, msg_data: dict, force: bool = False) -> 
         if msg.source_mode == Channel.SourceMode.BOT:
             fp_id = dedup_step.run(ctx)
     except Skip as s:
-        _set(log, S.SKIPPED, skip_reason=s.reason[:100], removed_lines=ctx.removed)
+        review = None
+        if s.reason.startswith("ad_"):
+            review = {"message": msg.to_dict(), "source": rule.source_id, "destination": rule.destination_id,
+                      "chat": rule.destination.external_id, "bot": rule.destination.bot_id}
+        _set(log, S.SKIPPED, skip_reason=s.reason[:100], removed_lines=ctx.removed, review_data=review)
         return
     except Awaiting as a:
         _set(log, S.AWAITING, skip_reason="duplicate_pending", removed_lines=ctx.removed)

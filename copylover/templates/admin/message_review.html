@@ -1,0 +1,15 @@
+{% extends "admin/change_form.html" %}
+{% block form_top %}
+  {% if original.review_data and original.status == "skipped" %}
+    <fieldset class="module aligned">
+      <h2>بازبینی پیام ردشده</h2>
+      <div class="form-row">
+        <p>{{ original.review_data.message.text|linebreaksbr }}</p>
+        <p>با تأیید، این پیام طبق تنظیمات فعلی قانون به {{ original.rule.destination }} ارسال می‌شود.</p>
+        {% if can_approve %}
+          <button type="submit" class="button" formmethod="post" formaction="{% url 'admin:approve_ad' original.pk %}">تبلیغ نیست، ارسال کن</button>
+        {% endif %}
+      </div>
+    </fieldset>
+  {% endif %}
+{% endblock %}

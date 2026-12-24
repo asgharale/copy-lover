@@ -13,12 +13,19 @@ class ChannelProfile(models.Model):
 
 
 class ChannelKeyword(TimeStampedModel):
-    """Hints for signature detection: brand names, handles, typical phrases of THIS source channel."""
+    class Kind(models.TextChoices):
+        PHRASE = "phrase", "عبارت یا لینک مشخص"
+        LINKS = "links", "همهٔ لینک‌ها و شناسه‌ها"
+        HINT = "hint", "راهنمای تشخیص امضا"
+
+    kind = models.CharField("کاربرد", max_length=10, choices=Kind.choices, default=Kind.PHRASE)
     channel = models.ForeignKey("bots.Channel", on_delete=models.CASCADE, related_name="keywords",
                                 verbose_name="کانال مبدأ")
     MAX_PER_CHANNEL = 10
-    keyword = models.CharField("کلمه/عبارت", max_length=200,
-                               help_text="مثلاً نام کانال، آیدی یا عبارتی مثل «را دنبال کنید»")
+    keyword = models.CharField("عبارت یا لینک", max_length=200, blank=True,
+                               help_text="برای همهٔ لینک‌ها خالی بگذارید.")
+    replacement = models.CharField("عبارت جایگزین", max_length=200, blank=True,
+                                   help_text="خالی بگذارید تا عبارت یا لینک حذف شود.")
 
     class Meta:
         unique_together = [("channel", "keyword")]
@@ -26,7 +33,7 @@ class ChannelKeyword(TimeStampedModel):
         verbose_name_plural = "کلمات کلیدی کانال‌ها"
 
     def __str__(self):
-        return self.keyword
+        return self.keyword or self.get_kind_display()
 
     def _check_limit(self, using):
         keywords = type(self).objects.using(using)
@@ -37,6 +44,13 @@ class ChannelKeyword(TimeStampedModel):
 
     def clean(self):
         super().clean()
+        if self.kind == self.Kind.LINKS:
+            if self.keyword:
+                raise ValidationError({"keyword": "برای همهٔ لینک‌ها این کادر را خالی بگذارید."})
+        elif not self.keyword.strip():
+            raise ValidationError({"keyword": "عبارت یا لینک را وارد کنید."})
+        if self.kind == self.Kind.HINT and self.replacement:
+            raise ValidationError({"replacement": "برای جایگزینی، کاربرد «عبارت یا لینک مشخص» را انتخاب کنید."})
         if self.channel_id:
             self._check_limit(router.db_for_write(type(self), instance=self))
 

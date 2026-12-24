@@ -19,7 +19,7 @@ from intelligence.signatures import channel_hints
 from platforms.base import IncomingMessage, MediaType, SentMessage
 from routing.models import AdKeyword, CopyRule, MessageLog
 
-from .tasks import publish_message
+from .tasks import analyze_message, publish_message
 from .context import Context, Skip
 from .runner import analyze_text
 from .steps import ads
@@ -51,7 +51,7 @@ class ChannelAnalysisTests(TestCase):
 
     def test_keyword_limit_is_per_channel_and_existing_keywords_can_be_edited(self):
         for number in range(10):
-            ChannelKeyword.objects.create(channel=self.source, keyword=f"keyword {number}")
+            ChannelKeyword.objects.create(channel=self.source, keyword=f"keyword {number}", kind="hint")
         extra = ChannelKeyword(channel=self.source, keyword="extra")
         with self.assertRaises(ValidationError):
             extra.full_clean()
@@ -95,6 +95,50 @@ class ChannelAnalysisTests(TestCase):
         message.text = "https://example.com/photo"
         with self.assertRaisesRegex(Skip, "empty_without_links"):
             analyze_text(Context(self.rule, message))
+
+    def test_phrase_and_link_edits_are_applied_once(self):
+        self.rule.mode = CopyRule.Mode.CLEAN_TEXT
+        self.rule.skip_ads = False
+        self.rule.replace_signature = False
+        self.source.keywords.create(keyword="خبر", replacement="خبر امروز")
+        self.source.keywords.create(keyword="خبر فوری", replacement="خبر منتخب")
+        self.source.keywords.create(keyword="تکرار")
+        self.source.keywords.create(keyword="example.org", replacement="منبع")
+        self.source.keywords.create(kind="links", replacement="ادامه")
+        msg = IncomingMessage("eitaa", "source", "channel", "7", source_mode="eitaa_public",
+                              text="🎥 خبر فوری تکرار https://example.org/1 و test.com")
+        ctx = Context(self.rule, msg)
+        analyze_text(ctx)
+        self.assertEqual(ctx.text, "🎥 خبر منتخب منبع و ادامه")
+
+    def test_ad_review_dashboard_scoping_and_one_send(self):
+        user = self.source.owner
+        call_command("setup_groups")
+        user.is_staff = True
+        user.save()
+        group = Group.objects.get(name="customers")
+        user.groups.add(group)
+        msg = IncomingMessage("telegram", "-1001", "channel", "111", text="#تبلیغ متن نمونه")
+        analyze_message(self.rule.pk, msg.to_dict())
+        log = MessageLog.objects.get(rule=self.rule)
+        self.assertTrue(log.review_data)
+        approve = reverse("admin:approve_ad", args=[log.pk])
+        other = get_user_model().objects.create_user("other", is_staff=True)
+        other.groups.add(group)
+        self.client.force_login(other)
+        self.assertEqual(self.client.post(approve).status_code, 404)
+        self.assertEqual(self.client.get(reverse("admin:index")).context["stats"][0][1], 0)
+        self.client.force_login(user)
+        dashboard = self.client.get(reverse("admin:index"))
+        self.assertEqual(dashboard.context["stats"][-1][1], 1)
+        review = self.client.get(reverse("admin:routing_messagelog_change", args=[log.pk]))
+        self.assertContains(review, "تبلیغ نیست، ارسال کن")
+        self.assertContains(review, "copylover-help")
+        self.assertEqual(self.client.get(approve).status_code, 405)
+        with patch("pipeline.tasks.publish_message.delay") as publish_once:
+            self.client.post(approve)
+            self.client.post(approve)
+            publish_once.assert_called_once_with(log.pk, msg.to_dict(), msg.text)
 
     def test_album_logs_scaled_source_logo_and_reuses_same_bot_file_ids(self):
         logo = Image.new("RGBA", (90, 60), (0, 0, 0, 0))
