@@ -21,6 +21,7 @@ from routing.models import AdKeyword, CopyRule, MessageLog
 
 from .tasks import publish_message
 from .context import Context, Skip
+from .runner import analyze_text
 from .steps import ads
 from .steps.media import prepare_item
 from .steps.publish import publish
@@ -66,6 +67,34 @@ class ChannelAnalysisTests(TestCase):
         extra.channel = self.source
         with self.assertRaises(ValidationError):
             extra.save()
+
+    def test_clean_text_publishes_caption_without_links_or_attachments(self):
+        self.rule.mode = CopyRule.Mode.CLEAN_TEXT
+        self.rule.skip_ads = False
+        self.rule.save()
+        Branding.objects.create(channel=self.destination, signature="کپی لاور | https://example.com")
+        message = IncomingMessage(
+            "telegram", "-1001", "channel", "35",
+            text="[♦️](https://web.eitaa.com/assets/img/emoji/2666.png) خبر نمونه\n"
+                 "[khabarfoori.com](https://search.eitaa.com/?url=https://khabarfoori.com) | @sample",
+            media_type=MediaType.PHOTO, album=[{"media_type": "photo", "file_id": "photo"}],
+        )
+        ctx = Context(self.rule, message)
+        analyze_text(ctx)
+        log = MessageLog.objects.create(rule=self.rule, source_message_id=message.message_id, status="pending")
+        api = Mock(text_limit=4096, send_text=Mock(return_value=SentMessage("99")))
+        with patch("pipeline.steps.publish.get_client", return_value=api):
+            publish_message(log.pk, message.to_dict(), ctx.text)
+        api.send_text.assert_called_once_with("-1002", "♦️ خبر نمونه\n\nکپی لاور")
+        api.send_media.assert_not_called()
+        api.send_album.assert_not_called()
+        log.refresh_from_db()
+        self.assertEqual(log.status, "copied")
+        self.assertFalse(log.has_media)
+
+        message.text = "https://example.com/photo"
+        with self.assertRaisesRegex(Skip, "empty_without_links"):
+            analyze_text(Context(self.rule, message))
 
     def test_album_logs_scaled_source_logo_and_reuses_same_bot_file_ids(self):
         logo = Image.new("RGBA", (90, 60), (0, 0, 0, 0))

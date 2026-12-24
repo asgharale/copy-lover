@@ -88,6 +88,7 @@ class MessageLogAdmin(OwnerScopedAdmin):
             "ad_llm": "تبلیغ طبق تشخیص هوش مصنوعی",
             "ad_signals": "نشانه‌های تبلیغ",
             "ad_similar": "مشابه نمونهٔ تبلیغ",
+            "empty_without_links": "بعد از حذف لینک‌ها، متنی برای ارسال باقی نماند",
         }.get(reason, log.skip_reason) or "—"
 
     def has_add_permission(self, request):

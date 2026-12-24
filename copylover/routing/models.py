@@ -10,6 +10,7 @@ class CopyRule(TimeStampedModel):
 
     class Mode(models.TextChoices):
         TEXT_ONLY = "text", "فقط متن"
+        CLEAN_TEXT = "clean_text", "متن و کپشن، بدون لینک و رسانه"
         MEDIA_WITH_TEXT = "media", "فقط پیام‌های دارای عکس/فایل (با متن)"
         ALL = "all", "همه"
 

@@ -1,10 +1,11 @@
 from platforms.base import MediaType
 from .context import Skip
-from .steps import ads, signatures
+from .steps import ads, clean_text, signatures
 
 
 def analyze_text(ctx) -> None:
     signatures.run(ctx)      # strip footers first, so an invite-link footer isn't mistaken for an ad
     ads.run(ctx)
+    clean_text.run(ctx)
     if ctx.msg.media_type == MediaType.NONE and not ctx.text.strip():
         raise Skip("empty_after_strip")

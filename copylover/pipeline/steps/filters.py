@@ -5,6 +5,10 @@ from ..context import Skip
 
 def run(ctx):
     msg, mode = ctx.msg, ctx.rule.mode
+    if mode == CopyRule.Mode.CLEAN_TEXT:
+        if not ctx.text.strip():
+            raise Skip("empty")
+        return
     if msg.media_type == MediaType.UNSUPPORTED:
         raise Skip("unsupported_type")
     has_media = msg.media_type != MediaType.NONE

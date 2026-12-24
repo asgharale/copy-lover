@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 from platforms.base import MediaItem, MediaType
 from platforms.registry import get_client
+from routing.models import CopyRule
 from .media import prepare_item
 
 
@@ -67,10 +68,11 @@ def publish(ctx) -> Published:
     client = get_client(dst.bot.platform, dst.bot.token)
     chat = dst.external_id
 
-    if msg.album:
+    text_only = ctx.rule.mode == CopyRule.Mode.CLEAN_TEXT
+    if msg.album and not text_only:
         return _publish_album(ctx, client, chat, text)
 
-    if msg.media_type == MediaType.NONE:
+    if text_only or msg.media_type == MediaType.NONE:
         parts = split_text(text, client.text_limit)
         first = client.send_text(chat, parts[0])
         for p in parts[1:]:

@@ -23,7 +23,7 @@ from .context import Awaiting, Context, Skip
 from .models import AlbumItem
 from .runner import analyze_text
 from .services import current_source, find_channel
-from .steps import branding, filters
+from .steps import branding, clean_text, filters
 from .steps import dedup as dedup_step
 from .steps.publish import publish
 
@@ -303,8 +303,14 @@ def publish_message(self, log_id: int, msg_data: dict, text: str, fp_id: int | N
     ctx = Context(log.rule, msg)
     ctx.text = text
     try:
+        clean_text.run(ctx)
         branding.run(ctx)
+        clean_text.run(ctx)
         result = publish(ctx)
+    except Skip as e:
+        _set(log, S.SKIPPED, skip_reason=e.reason, error="")
+        _drop_fp(fp_id)
+        return
     except PlatformError as e:
         _set(log, S.FAILED, error=str(e))
         if e.is_transient and self.request.retries < self.max_retries:
@@ -345,9 +351,10 @@ def edit_message(rule_id: int, msg_data: dict) -> None:
     ctx = Context(rule, msg)
     try:
         analyze_text(ctx)
+        branding.run(ctx)
+        clean_text.run(ctx)
     except Skip:
         return
-    branding.run(ctx)
     try:
         if log.has_media:
             client.edit_caption(dst.external_id, log.dest_message_id, ctx.text)
