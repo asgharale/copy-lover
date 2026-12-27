@@ -12,19 +12,23 @@ from platforms.registry import get_client
 log = logging.getLogger(__name__)
 
 
-def apply_logo(image_bytes: bytes, logo_file: str | BinaryIO, position: str,
+def apply_logo(image_bytes: bytes, logo_file: str | BinaryIO | None, position: str,
                scale: float = 0.18, margin: float = 0.025, *, matches=()) -> bytes:
     with Image.open(io.BytesIO(image_bytes)) as image:
         ImageOps.exif_transpose(image, in_place=True)
         base = image.convert("RGB")
-    with Image.open(logo_file) as image:
-        ImageOps.exif_transpose(image, in_place=True)
-        logo = image.convert("RGBA")
+    logo = None
+    if logo_file is not None:
+        with Image.open(logo_file) as image:
+            ImageOps.exif_transpose(image, in_place=True)
+            logo = image.convert("RGBA")
     replaced = False
     if matches:
         from intelligence.logos import replace_logos
 
         replaced = replace_logos(base, logo, matches)
+    if not replaced and logo is None:
+        return image_bytes
     if not replaced:
         logo = ImageOps.contain(logo, (max(1, int(base.width * scale)), base.height), Image.Resampling.LANCZOS)
         w, h = logo.size
@@ -48,9 +52,14 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
     bale_preview = ctx.msg.source_mode == src.SourceMode.BALE_PUBLIC
     eitaa_preview = ctx.msg.source_mode == src.SourceMode.EITAA_PUBLIC
     is_photo = media_type == MediaType.PHOTO
-    wants_logo = bool(is_photo and branding and branding.apply_logo and branding.logo)
-    source_branding = getattr(src, "branding", None) if is_photo else None
+    action = rule.logo_action
+    explicit = is_photo and action in (rule.LogoAction.REMOVE, rule.LogoAction.REPLACE)
+    wants_logo = bool(is_photo and action == rule.LogoAction.DEFAULT
+                      and branding and branding.apply_logo and branding.logo)
+    source_branding = getattr(src, "branding", None) if is_photo and action != rule.LogoAction.KEEP else None
     references = list(source_branding.logo_references()) if source_branding else []
+    if explicit and not references:
+        raise ValueError("Missing source logo references")
     same_bot = not (account_source or bale_preview or eitaa_preview) and src.bot_id == dst.bot_id
     if same_bot and not (wants_logo or references):
         return file_id
@@ -76,7 +85,7 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
             else:
                 src_client.download_file_to(file_id, output)
     except Exception:
-        if same_bot and not wants_logo:
+        if same_bot and not wants_logo and not explicit:
             log.exception("Photo unavailable for logo detection")
             return file_id
         raise
@@ -93,17 +102,24 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
             matches = find_logos(data, references)
             ctx.logo_matches.extend({"image": image_index, **match} for match in matches)
         except Exception:
+            if explicit:
+                raise
             log.exception("Logo detection failed")
-    if wants_logo:
+    modified = wants_logo or (explicit and bool(matches))
+    if modified and action == rule.LogoAction.REMOVE:
+        data = apply_logo(data, None, "", matches=matches)
+    elif modified:
         try:
             with branding.logo.storage.open(branding.logo.name, "rb") as logo:
                 data = apply_logo(data, logo, branding.logo_position, matches=matches)
         except Exception:
+            if explicit:
+                raise
             log.exception("logo overlay failed; sending original image")
-    if same_bot and not wants_logo:
+    if same_bot and not modified:
         return file_id
     if output is not None:
-        if wants_logo:
+        if modified:
             output.seek(0)
             output.write(data)
             output.truncate()

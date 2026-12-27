@@ -1,7 +1,10 @@
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
-from django.db.models import F
+from django.db.models import Count, F, Q
+from django.urls import reverse
+from django.utils.html import format_html, format_html_join
+from unfold.admin import StackedInline, TabularInline
 
 from core.admin import OwnerScopedAdmin
 from intelligence.models import ChannelKeyword
@@ -70,7 +73,7 @@ class BotAdmin(OwnerScopedAdmin):
         for bot in queryset:
             try:
                 info = get_client(bot.platform, bot.token).get_me()
-                self.message_user(request, f"{bot}: OK ({info.get('username', '')})")
+                self.message_user(request, f"{bot}: اتصال برقرار شد ({info.get('username', '')})")
             except PlatformError as e:
                 self.message_user(request, f"{bot}: {e}", messages.ERROR)
 
@@ -86,7 +89,7 @@ class BotAdmin(OwnerScopedAdmin):
             except PlatformError as e:
                 self.message_user(request, f"{bot}: {e}", messages.ERROR)
 
-    @admin.action(description="حذف وب‌هوک (استفاده از polling)")
+    @admin.action(description="حذف وب‌هوک (دریافت دوره‌ای پیام‌ها)")
     def use_polling(self, request, queryset):
         for bot in queryset:
             try:
@@ -106,7 +109,7 @@ class BrandingForm(forms.ModelForm):
         }
 
 
-class BrandingInline(admin.StackedInline):
+class BrandingInline(StackedInline):
     model = Branding
     form = BrandingForm
     can_delete = False
@@ -114,19 +117,19 @@ class BrandingInline(admin.StackedInline):
     max_num = 1
 
 
-class SignatureInline(admin.TabularInline):
+class SignatureInline(TabularInline):
     model = SignaturePattern
     fields = ("pattern", "is_regex", "is_active")
     extra = 0
 
 
-class ChannelKeywordInline(admin.TabularInline):
+class ChannelKeywordInline(TabularInline):
     model = ChannelKeyword
     max_num = ChannelKeyword.MAX_PER_CHANNEL
     extra = 0
 
 
-class AdKeywordInline(admin.TabularInline):
+class AdKeywordInline(TabularInline):
     model = AdKeyword
     fields = ("keyword",)
     extra = 0
@@ -145,7 +148,7 @@ class ChannelAdminForm(forms.ModelForm):
         model = Channel
         fields = "__all__"
         help_texts = {
-            "external_id": "برای مبدأ عمومی، @username یا لینک کانال. برای مقصد، شناسه عددی یا نام کاربری قابل‌ارسال.",
+            "external_id": "برای مبدأ عمومی، نام کاربری یا پیوند کانال را وارد کنید. برای مقصد، شناسهٔ عددی یا نام کاربری قابل‌ارسال را بنویسید.",
             "source_mode": "برای مقصد، دریافت مستقیم توسط ربات را بگذارید. برای مبدأ عمومی، روش پیام‌رسان را انتخاب کنید.",
         }
 
@@ -160,11 +163,57 @@ class ChannelAdminForm(forms.ModelForm):
         return data
 
 
+class ChannelRoleFilter(admin.SimpleListFilter):
+    title = "نقش کانال"
+    parameter_name = "role"
+
+    def lookups(self, request, model_admin):
+        return [("source", "کانال کپی (مبدأ)"), ("destination", "کانال کاربر (مقصد)")]
+
+    def queryset(self, request, queryset):
+        if self.value() == "source":
+            return queryset.filter(~Q(source_mode=Channel.SourceMode.BOT) | Q(destination_count__gt=0))
+        if self.value() == "destination":
+            return queryset.filter(source_count__gt=0)
+        return queryset
+
+
 @admin.register(Channel)
 class ChannelAdmin(OwnerScopedAdmin):
     form = ChannelAdminForm
-    list_display = ("title", "bot", "external_id", "source_mode", "watching")
-    list_filter = ("bot__platform", "source_mode")
+    list_display = ("title", "role", "bot", "handle", "source_mode", "watching", "connect")
+    list_filter = (ChannelRoleFilter, "bot__platform", "source_mode")
+    list_select_related = ("bot",)
+
+    @admin.display(description="شناسه کانال", ordering="external_id")
+    def handle(self, obj):
+        return format_html('<bdi dir="ltr">{}</bdi>', obj.external_id)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(
+            destination_count=Count("outgoing_rules", distinct=True),
+            source_count=Count("incoming_rules", distinct=True),
+        )
+
+    @admin.display(description="نقش و ارتباط‌ها")
+    def role(self, obj):
+        roles = []
+        if obj.destination_count or obj.source_mode != Channel.SourceMode.BOT:
+            roles.append(format_html('<span class="cl-badge cl-source">مبدأ · {} مقصد</span>', obj.destination_count))
+        if obj.source_count:
+            roles.append(format_html('<span class="cl-badge cl-copied">مقصد · {} مبدأ</span>', obj.source_count))
+        return format_html_join(" ", "{}", ((role,) for role in roles)) if roles else "بدون اتصال"
+
+    @admin.display(description="قانون جدید")
+    def connect(self, obj):
+        url = reverse("admin:routing_copyrule_add")
+        if obj.source_mode != Channel.SourceMode.BOT:
+            return format_html('<a href="{}?source={}">اتصال به مقصد</a>', url, obj.pk)
+        if not get_client_class(obj.bot.platform).can_receive:
+            return format_html('<a href="{}?destination={}">افزودن مبدأ</a>', url, obj.pk)
+        return format_html('<a href="{}?source={}">اتصال به مقصد</a> · <a href="{}?destination={}">افزودن مبدأ</a>',
+                           url, obj.pk, url, obj.pk)
+
     search_fields = ("title", "external_id", "username")
     inlines = [BrandingInline, SignatureInline, ChannelKeywordInline, AdKeywordInline]
     readonly_fields = ("watch_started_at",)

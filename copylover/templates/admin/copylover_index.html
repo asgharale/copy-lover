@@ -1,21 +1,48 @@
 {% extends "admin/index.html" %}
+{% load static %}
 
 {% block coltype %}{% if customer_navigation %}colM{% else %}{{ block.super }}{% endif %}{% endblock %}
 {% block sidebar %}{% if not customer_navigation %}{{ block.super }}{% endif %}{% endblock %}
 
 {% block content %}
 {% if stats %}
-<section class="copylover-report">
-  <h2>وضعیت پیام‌ها در همهٔ قوانین</h2>
+<section class="copylover-report cl-overview">
+  <header class="cl-heading">
+    <h2>نمای کلی پیام‌ها</h2>
+    <span>از آغاز فعالیت</span>
+  </header>
   <nav aria-label="گزارش بر اساس وضعیت">
     {% for label, count, url in stats %}
-    <a href="{{ url }}"><strong>{{ count }}</strong>{{ label }}</a>
+    <a href="{{ url }}"><span>{{ label }}</span><strong data-number>{{ count }}</strong></a>
     {% endfor %}
   </nav>
-  <p>هر پیام برای هر قانون یک‌بار شمرده می‌شود. تبلیغات قابل بازبینی بخشی از پیام‌های ردشده‌اند.</p>
+  <p>هر مسیر جداگانه شمرده می‌شود. تبلیغات قابل بازبینی در تعداد پیام‌های ردشده هم حساب شده‌اند.</p>
 </section>
+{% if daily %}
+<section class="cl-panel" aria-label="نمودار هفت روز اخیر">
+  <header>
+    <h2>روند ارسال پیام‌ها <small>هفت روز اخیر، به وقت تهران</small></h2>
+    <select id="cl-route" aria-label="انتخاب مسیر">
+      <option value="">همهٔ مسیرها</option>
+      {% for id, title in chart.routes.items %}<option value="{{ id }}">{{ title }}</option>{% endfor %}
+    </select>
+  </header>
+  <div class="cl-plots">
+    <div><canvas id="cl-trend" role="img" aria-label="تعداد روزانهٔ پیام‌ها به تفکیک وضعیت"></canvas></div>
+    <div class="cl-ring"><canvas id="cl-share" role="img" aria-label="سهم هر وضعیت در هفت روز اخیر"></canvas>
+      <div><strong id="cl-rate"></strong><small>کپی موفق</small></div>
+    </div>
+  </div>
+  <div id="cl-key" aria-live="polite"></div>
+  <noscript>آمار روزانه در جدول پایین صفحه در دسترس است.</noscript>
+</section>
+{{ chart.rows|json_script:"cl-rows" }}
+{{ chart.days|json_script:"cl-days" }}
+{% endif %}
+<script src="{% static 'admin/copylover.js' %}" defer></script>
 {% endif %}
 {% if copylover_shortcuts %}
+<h2 class="cl-quick-title">دسترسی سریع</h2>
 <nav class="copylover-shortcuts" aria-label="دسترسی سریع">
   {% for title, hint, url, add_label, add_url in copylover_shortcuts %}
   <div class="copylover-shortcut">
@@ -40,11 +67,11 @@
       </tr></thead>
       <tbody>
       {% for row in daily %}
-      <tr>
-        <td><a href="{{ row.url }}">{{ row.day|date:"Y/m/d" }}</a></td>
+      <tr data-route="{{ row.rule_id }}">
+        <td><a href="{{ row.url }}" data-date="{{ row.day|date:'Y-m-d' }}">{{ row.day|date:"Y/m/d" }}</a></td>
         <td>{{ row.rule__source__title }}</td><td>{{ row.rule__destination__title }}</td>
-        <td>{{ row.total }}</td><td>{{ row.copied }}</td><td>{{ row.skipped }}</td>
-        <td>{{ row.pending }}</td><td>{{ row.failed }}</td>
+        <td data-number>{{ row.total }}</td><td data-number>{{ row.copied }}</td><td data-number>{{ row.skipped }}</td>
+        <td data-number>{{ row.pending }}</td><td data-number>{{ row.failed }}</td>
       </tr>
       {% endfor %}
       </tbody>

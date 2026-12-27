@@ -1,10 +1,11 @@
 from django.contrib import admin
+from unfold.admin import ModelAdmin, TabularInline
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 
 from .models import Account, ChatIdentity, User
 
 
-class ChatIdentityInline(admin.TabularInline):
+class ChatIdentityInline(TabularInline):
     model = ChatIdentity
     extra = 0
     max_num = 2
@@ -13,7 +14,7 @@ class ChatIdentityInline(admin.TabularInline):
 
 
 @admin.register(User)
-class UserAdmin(DjangoUserAdmin):
+class UserAdmin(DjangoUserAdmin, ModelAdmin):
     fieldsets = DjangoUserAdmin.fieldsets + (("پیام‌رسان‌ها", {"fields": ("phone",)}),)
     add_fieldsets = DjangoUserAdmin.add_fieldsets + (("پیام‌رسان‌ها", {"fields": ("phone",)}),)
     list_display = ("username", "phone", "is_staff", "is_active")
@@ -22,7 +23,7 @@ class UserAdmin(DjangoUserAdmin):
 
 
 @admin.register(Account)
-class MyAccountAdmin(admin.ModelAdmin):
+class MyAccountAdmin(ModelAdmin):
     """Every staff user sees and edits only their own account here."""
     fields = ("username", "first_name", "last_name", "phone")
     inlines = [ChatIdentityInline]

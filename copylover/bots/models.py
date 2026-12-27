@@ -30,7 +30,7 @@ def generate_link_code() -> str:
 class Bot(TimeStampedModel):
     OWNER_LOOKUP = "owner"
 
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="bots")
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="مالک", on_delete=models.CASCADE, related_name="bots")
     platform = models.CharField("پلتفرم", max_length=20, choices=Platform.choices)
     name = models.CharField("نام", max_length=100)
     token = EncryptedTextField("توکن")
@@ -39,7 +39,7 @@ class Bot(TimeStampedModel):
     last_update_id = models.BigIntegerField(default=0)   # polling offset
     is_active = models.BooleanField("فعال", default=True)
     notify_chat_id = models.CharField("چت اعلان‌ها", max_length=50, blank=True)
-    link_code = models.CharField(max_length=32, default=generate_link_code, editable=False)
+    link_code = models.CharField("کد اتصال", max_length=32, default=generate_link_code, editable=False)
 
     class Meta:
         verbose_name = "ربات"
@@ -73,13 +73,13 @@ class Channel(TimeStampedModel):
         SourceMode.EITAA_PUBLIC: Platform.EITAA,
     }
 
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="مالک", on_delete=models.CASCADE,
                               related_name="channels", editable=False)   # derived from bot
     bot = models.ForeignKey(Bot, on_delete=models.CASCADE, related_name="channels", verbose_name="ربات")
     title = models.CharField("عنوان", max_length=200)
     external_id = models.CharField("شناسه کانال", max_length=100,
                                    help_text="شناسه عددی یا @username")
-    username = models.CharField(max_length=100, blank=True)
+    username = models.CharField("نام کاربری", max_length=100, blank=True)
     source_mode = models.CharField(
         "روش دریافت پیام", max_length=20, choices=SourceMode.choices, default=SourceMode.BOT,
         help_text="برای روش‌های دریافت عمومی، نام کاربری عمومی کانال را وارد کنید.",
@@ -95,7 +95,7 @@ class Channel(TimeStampedModel):
         verbose_name_plural = "کانال‌ها"
 
     def __str__(self):
-        return f"{self.title} [{self.bot.platform}]"
+        return f"{self.title} ({self.bot.get_platform_display()})"
 
     def clean(self):
         super().clean()

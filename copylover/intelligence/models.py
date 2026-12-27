@@ -74,16 +74,16 @@ class LineStat(TimeStampedModel):
         ADMIN = "admin", "مدیر"
         LLM = "llm", "مدل زبانی"
 
-    channel = models.ForeignKey("bots.Channel", on_delete=models.CASCADE, related_name="line_stats")
-    line_hash = models.CharField(max_length=40)
-    skeleton = models.CharField(max_length=300)
+    channel = models.ForeignKey("bots.Channel", verbose_name="کانال", on_delete=models.CASCADE, related_name="line_stats")
+    line_hash = models.CharField("اثر انگشت خط", max_length=40)
+    skeleton = models.CharField("ساختار متن", max_length=300)
     sample = models.CharField("نمونه", max_length=300)
     count = models.PositiveIntegerField("تعداد پیام", default=0)
     tail_count = models.PositiveIntegerField("در انتهای پیام", default=0)
     head_count = models.PositiveIntegerField("در ابتدای پیام", default=0)
     verdict = models.CharField("برچسب", max_length=10, choices=Verdict.choices, default=Verdict.UNKNOWN)
-    decided_by = models.CharField(max_length=10, choices=DecidedBy.choices, blank=True, default="")
-    last_seen = models.DateTimeField(null=True, blank=True)
+    decided_by = models.CharField("تصمیم‌گیرنده", max_length=10, choices=DecidedBy.choices, blank=True, default="")
+    last_seen = models.DateTimeField("آخرین مشاهده", null=True, blank=True)
 
     class Meta:
         unique_together = [("channel", "line_hash")]
@@ -132,12 +132,12 @@ class AdExample(TimeStampedModel):
         ADMIN = "admin", "مدیر"
         AUTO = "auto", "خودکار (مدل زبانی)"
 
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE)
-    text = models.CharField(max_length=800)
-    text_hash = models.CharField(max_length=40)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, verbose_name="مالک", on_delete=models.CASCADE)
+    text = models.CharField("متن", max_length=800)
+    text_hash = models.CharField("اثر انگشت متن", max_length=40)
     embedding = VectorField(dimensions=settings.EMBEDDING_DIM)
-    embedding_model = models.CharField(max_length=100)
-    origin = models.CharField(max_length=10, choices=Origin.choices)
+    embedding_model = models.CharField("مدل بردارسازی", max_length=100)
+    origin = models.CharField("منبع", max_length=10, choices=Origin.choices)
 
     class Meta:
         unique_together = [("owner", "text_hash")]
@@ -149,6 +149,9 @@ class AdExample(TimeStampedModel):
 
 
 class PendingShare(TimeStampedModel):
+    def __str__(self):
+        return f"بررسی پیام شمارهٔ {self.pk}"
+
     OWNER_LOOKUP = "rule__owner"
 
     class Status(models.TextChoices):
@@ -159,7 +162,7 @@ class PendingShare(TimeStampedModel):
 
     rule = models.ForeignKey("routing.CopyRule", on_delete=models.CASCADE, related_name="pending_shares",
                              verbose_name="قانون")
-    source_message_id = models.CharField(max_length=50)
+    source_message_id = models.CharField("شناسه پیام مبدأ", max_length=50)
     msg_data = models.JSONField()
     final_text = models.TextField("متن پیام جدید")
     fingerprint = models.OneToOneField(MessageFingerprint, null=True, blank=True,
@@ -169,13 +172,13 @@ class PendingShare(TimeStampedModel):
     match_text = models.CharField("متن مشابه", max_length=800, blank=True)
     similarity = models.FloatField("شباهت")
     similar_count = models.PositiveIntegerField("تعداد کانال‌های مشابه دیگر", default=0)
-    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    status = models.CharField("وضعیت", max_length=10, choices=Status.choices, default=Status.PENDING)
     notifier_bot = models.ForeignKey("bots.Bot", null=True, blank=True, on_delete=models.SET_NULL,
                                      related_name="+")
     notify_message_id = models.CharField(max_length=50, blank=True)
     notifications = models.JSONField(default=list, blank=True)   # [{platform, chat_id, message_id}]
-    decided_at = models.DateTimeField(null=True, blank=True)
-    decided_via = models.CharField(max_length=20, blank=True)
+    decided_at = models.DateTimeField("زمان تصمیم", null=True, blank=True)
+    decided_via = models.CharField("روش تصمیم‌گیری", max_length=20, blank=True)
 
     class Meta:
         verbose_name = "خبر تکراری"

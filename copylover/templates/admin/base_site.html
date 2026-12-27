@@ -1,10 +1,5 @@
 {% extends "admin/base_site.html" %}
-{% load static %}
-{% block extrastyle %}
-{{ block.super }}
-<link rel="stylesheet" href="{% static 'admin/copylover.css' %}">
-{% endblock %}
-{% block pretitle %}
+{% block messages %}
   {{ block.super }}
-  {% if page_help %}<p class="copylover-help">{{ page_help }}</p>{% endif %}
+  {% if page_help and not is_popup %}<p class="copylover-help">{{ page_help }}</p>{% endif %}
 {% endblock %}

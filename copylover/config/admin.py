@@ -1,7 +1,7 @@
 from datetime import datetime, time, timedelta
 from urllib.parse import urlencode
 
-from django.contrib.admin import AdminSite
+from unfold.sites import UnfoldAdminSite
 from django.contrib.admin.apps import AdminConfig
 from django.db.models import Count, Q
 from django.db.models.functions import TruncDate
@@ -25,7 +25,7 @@ PAGE_HELP = {
     "login": "با نام کاربری و رمز حساب مدیریتی کپی‌لاور وارد شوید.",
     "bots_bot": "ربات با اجازهٔ انتشار، پیام را به مقصد می‌رساند. توکن را از پیام‌رسان بگیرید و پس از ذخیره، اتصال را آزمایش کنید.",
     "bots_channel": "مقصد کانال شماست. برای هر مبدأ عمومی، نام کاربری و روش دریافت را مشخص کنید. بعد از ذخیره، کانال را برای تنظیم کلمات و امضا باز کنید.",
-    "routing_copyrule": "هر قانون یک مبدأ را به یک مقصد وصل می‌کند. برای نگه داشتن کپشن عکس بدون فایل، گزینهٔ «متن و کپشن، بدون لینک و رسانه» را انتخاب کنید.",
+    "routing_copyrule": "برای اتصال یک کانال کپی به چند کانال کاربر، برای هر مقصد یک قانون جدا بسازید. پس از ذخیره، متن نهایی را با پیش‌نمایش پیام بررسی کنید.",
     "routing_messagelog": "نتیجهٔ هر تلاش را اینجا ببینید. در «تبلیغات قابل بازبینی» پیام را باز کنید و اگر اشتباه رد شده، آن را برای انتشار تأیید کنید.",
     "routing_adkeyword": "وجود این عبارت در متن باعث رد کل پیام می‌شود. برای تغییر بخشی از متن، از کلمات کلیدی کانال استفاده کنید.",
     "routing_adapproval": "متن‌های تأییدشده برای همان قانون از تشخیص خودکار عبور می‌کنند. با حذف هر استثنا، بررسی عادی از سر گرفته می‌شود.",
@@ -45,7 +45,7 @@ PAGE_HELP = {
 }
 
 
-class CopyloverAdminSite(AdminSite):
+class CopyloverAdminSite(UnfoldAdminSite):
     site_header = "مدیریت کپی‌لاور"
     site_title = "کپی‌لاور"
     index_title = "داشبورد مدیریت"
@@ -99,6 +99,7 @@ class CopyloverAdminSite(AdminSite):
                  for key, (title, hint, add_label) in shortcuts.items() if key in allowed]
         stats = []
         daily = []
+        chart = {}
         if ("routing", "MessageLog") in allowed:
             from routing.models import MessageLog
             logs = self.get_model_admin(MessageLog).get_queryset(request)
@@ -111,6 +112,8 @@ class CopyloverAdminSite(AdminSite):
                          for value, label in MessageLog.Status.choices)
             stats.append(("تبلیغات قابل بازبینی", totals["ads"], url + "?review=ads"))
             first_day = timezone.localdate() - timedelta(days=6)
+            chart = {"days": [(first_day + timedelta(days=i)).isoformat() for i in range(7)],
+                     "routes": {}, "rows": []}
             start = timezone.make_aware(datetime.combine(first_day, time.min))
             daily = list(logs.filter(created_at__gte=start).annotate(day=TruncDate("created_at"))
                          .values("day", "rule_id", "rule__source__title", "rule__destination__title")
@@ -120,6 +123,9 @@ class CopyloverAdminSite(AdminSite):
                                    pending=Count("pk", filter=Q(status__in=["pending", "awaiting"])))
                          .order_by("-day", "rule__source__title", "rule__destination__title", "rule_id"))
             for row in daily:
+                chart["routes"][row["rule_id"]] = f'{row["rule__source__title"]} ← {row["rule__destination__title"]}'
+                chart["rows"].append({"day": (row["day"] - first_day).days, "route": row["rule_id"],
+                                      **{key: row[key] for key in ("copied", "skipped", "pending", "failed")}})
                 day_start = timezone.make_aware(datetime.combine(row["day"], time.min))
                 next_start = timezone.make_aware(datetime.combine(row["day"] + timedelta(days=1), time.min))
                 row["url"] = url + "?" + urlencode({
@@ -127,7 +133,7 @@ class CopyloverAdminSite(AdminSite):
                     "created_at__lt": next_start.isoformat(),
                 })
         return super().index(request, {"copylover_shortcuts": links, "stats": stats,
-                                       "daily": daily, **(extra_context or {})})
+                                       "daily": daily, "chart": chart, **(extra_context or {})})
 
 
 class CopyloverAdminConfig(AdminConfig):

@@ -10,7 +10,7 @@ from django.utils.html import format_html
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from bots.models import Channel
+from bots.models import Channel, Platform
 from core.admin import OwnerScopedAdmin
 from intelligence import feedback
 from intelligence.llm import enabled as ai_enabled
@@ -38,6 +38,9 @@ class CopyRuleAdminForm(forms.ModelForm):
         model = CopyRule
         fields = "__all__"
         help_texts = {
+            "source": "کانال کپی را انتخاب کنید. برای هر مقصد یک قانون جدا بسازید.",
+            "destination": "کانال کاربر که پیام را دریافت می‌کند.",
+            "mode": "«فقط متن» پیام‌های رسانه‌دار را رد می‌کند. برای ارسال متن کپشن بدون فایل، گزینه متن و کپشن را انتخاب کنید.",
             "use_llm": "اگر حذف تبلیغات روشن باشد، متن پست‌های عمومی برای تشخیص تبلیغ به سرویس مدل زبانی ارسال می‌شود. برای محتوای خصوصی خاموش کنید.",
         }
 
@@ -52,6 +55,7 @@ class CopyRuleAdmin(OwnerScopedAdmin):
     fieldsets = (
         (None, {"fields": ("source", "destination", "mode", "is_active", "skip_ads",
                            "use_llm", "ai_status", "replace_signature")}),
+        ("ظاهر پیام در این مقصد", {"fields": ("prefix", "suffix", "replacements", "logo_action")}),
         ("تنظیمات پیشرفته", {"fields": ("sync_edits", "dedup_policy", "dedup_window_days",
                                         "dedup_threshold"), "classes": ("collapse",)}),
     )
@@ -102,6 +106,9 @@ class CopyRuleAdmin(OwnerScopedAdmin):
         field = super().formfield_for_foreignkey(db_field, request, **kwargs)
         if db_field.name == "destination":
             field.queryset = field.queryset.filter(source_mode=Channel.SourceMode.BOT)
+        elif db_field.name == "source":
+            send_only = [p for p in Platform.values if not get_client_class(p).can_receive]
+            field.queryset = field.queryset.exclude(source_mode=Channel.SourceMode.BOT, bot__platform__in=send_only)
         return field
 
 
@@ -162,14 +169,36 @@ class AdReviewFilter(admin.SimpleListFilter):
 @admin.register(MessageLog)
 class MessageLogAdmin(OwnerScopedAdmin):
     owner_lookup = "rule__owner"
-    list_display = ("rule", "preview", "status", "skip_description", "review_link", "created_at")
+    list_display = ("rule", "preview", "status_badge", "skip_description", "review_link", "timestamp")
+    list_select_related = ("rule__source__bot", "rule__destination__bot")
     list_filter = (AdReviewFilter, "status", "created_at")
     ordering = ("-created_at",)
     change_form_template = "admin/message_review.html"
     search_fields = ("preview",)
-    readonly_fields = [f.name for f in MessageLog._meta.fields if f.name != "review_data"]
-    fields = readonly_fields
     actions = ["wrong_removals", "mark_ads"]
+    fields = readonly_fields = (
+        "log_number", "timestamp", "updated_at", "rule", "source_message_id", "source_label",
+        "dest_message_id", "status_badge", "skip_description", "error", "has_media",
+        "is_split", "removed_lines", "logo_matches", "preview",
+    )
+
+    @admin.display(description="شناسهٔ گزارش")
+    def log_number(self, obj):
+        return obj.pk
+
+    @admin.display(description="وضعیت", ordering="status")
+    def status_badge(self, obj):
+        return format_html('<span class="cl-badge cl-{}">{}</span>', obj.status, obj.get_status_display())
+
+    @admin.display(description="زمان ثبت", ordering="created_at")
+    def timestamp(self, obj):
+        local = timezone.localtime(obj.created_at)
+        return format_html('<time class="cl-time" datetime="{}">{}</time>',
+                           local.isoformat(), local.strftime("%Y/%m/%d %H:%M"))
+
+    @admin.display(description="روش دریافت")
+    def source_label(self, obj):
+        return dict(Channel.SourceMode.choices).get(obj.source_mode, "نامشخص")
 
     @admin.display(description="بازبینی")
     def review_link(self, obj):
@@ -240,6 +269,18 @@ class MessageLogAdmin(OwnerScopedAdmin):
             "ad_signals": "نشانه‌های تبلیغ",
             "ad_similar": "مشابه نمونهٔ تبلیغ",
             "empty_without_links": "بعد از حذف لینک‌ها، متنی برای ارسال باقی نماند",
+            "empty_after_strip": "پس از پاک‌سازی، متنی باقی نماند",
+            "empty": "پیام بدون متن",
+            "dup_of_pending": "تکرار پیام در انتظار تأیید",
+            "duplicate_pending": "در انتظار بررسی شباهت",
+            "duplicate": "پیام تکراری",
+            "unsupported_type": "نوع پیام پشتیبانی نمی‌شود",
+            "mode_text_only": "فقط پیام‌های متنی مجازند",
+            "mode_media_only": "فقط پیام‌های رسانه‌دار مجازند",
+            "inactive_rule_or_bot": "قانون یا ربات غیرفعال است",
+            "source_mode_changed": "روش دریافت تغییر کرده است",
+            "rejected_by_admin": "رد شده توسط مدیر",
+            "pending_expired": "پایان مهلت تأیید",
         }.get(reason, log.skip_reason) or "—"
 
     def has_add_permission(self, request):
@@ -258,6 +299,6 @@ class MessageLogAdmin(OwnerScopedAdmin):
             try:
                 done += feedback.mark_ad(log)
             except AITransientError:
-                self.message_user(request, "سرویس embedding در دسترس نیست؛ بعداً تلاش کنید", messages.ERROR)
+                self.message_user(request, "سرویس بردارسازی در دسترس نیست؛ بعداً تلاش کنید", messages.ERROR)
                 break
         self.message_user(request, f"{done} نمونه تبلیغ ثبت شد")

@@ -4,6 +4,15 @@ Run `python manage.py migrate` before setting up these sources. Set the source c
 
 For the Telegram account reader and the Bale and Eitaa public previews, turn on **پایش پیام‌های جدید** in the source channel's form. You can also use **شروع پایش عمومی از همین حالا** in the Channels list or **پایش عمومی** in the control bot. Only posts published after you enable watching and create an active copy rule are eligible. Stopping and restarting sets a new cutoff.
 
+## Connect a copy channel to user channels
+
+In **کانال‌ها**, select **اتصال به مقصد** beside the source. Pick a destination owned by the same account. Save one rule per destination. Leave the rule inactive to try **پیش‌نمایش پیام** before publishing. The preview checks text and caption formatting without sending a post. It does not process image pixels.
+
+- **فقط متن** skips posts containing media. **متن و کپشن، بدون لینک و رسانه** also accepts captions and removes attachments and links.
+- **تغییر کلمات و شکلک‌ها** accepts one literal edit per line. Use `🔴 => 🟢` to replace an icon or a word by itself to remove it. Rule entries override the same source phrases. Replacements run once before adding the prefix and suffix.
+- **متن ابتدای پیام** and **متن انتهای پیام** surround the body with blank lines. An empty suffix uses the destination signature. The link-free mode also cleans the prefix and suffix.
+- Upload up to four reference logos on the source. Choose **حذف** for background reconstruction or **جایگزینی** to place the destination's primary logo over detected regions in photos. Unmatched photos pass through in both modes. The default follows destination branding, which can add a logo even without a match.
+
 ## Telegram account reader
 
 1. Join the public channel with the Telegram user account you want the reader to use. The copy bot can stay out of the source channel.

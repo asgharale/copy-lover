@@ -29,6 +29,7 @@ def replace_keywords(ctx):
             links = entry.replacement
         elif entry.keyword:
             phrases[entry.keyword.lower()] = entry.replacement
+    phrases.update(ctx.rule.replacement_pairs())
     if not phrases and links is None:
         return
 

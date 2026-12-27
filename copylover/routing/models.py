@@ -14,6 +14,12 @@ class CopyRule(TimeStampedModel):
         MEDIA_WITH_TEXT = "media", "فقط پیام‌های دارای عکس/فایل (با متن)"
         ALL = "all", "همه"
 
+    class LogoAction(models.TextChoices):
+        DEFAULT = "default", "طبق تنظیمات کانال مقصد"
+        KEEP = "keep", "بدون تغییر"
+        REMOVE = "remove", "حذف لوگوهای شناسایی‌شده"
+        REPLACE = "replace", "جایگزینی لوگوهای شناسایی‌شده با لوگوی مقصد"
+
     class DedupPolicy(models.TextChoices):
         OFF = "off", "غیرفعال"
         ASK = "ask", "پرسیدن از مدیر"
@@ -26,6 +32,13 @@ class CopyRule(TimeStampedModel):
     destination = models.ForeignKey("bots.Channel", on_delete=models.CASCADE,
                                     related_name="incoming_rules", verbose_name="کانال مقصد")
     mode = models.CharField("نوع پیام", max_length=10, choices=Mode.choices, default=Mode.ALL)
+    prefix = models.TextField("متن ابتدای پیام", blank=True, max_length=2000)
+    suffix = models.TextField("متن انتهای پیام", blank=True, max_length=2000,
+                              help_text="اگر خالی باشد، امضای کانال مقصد استفاده می‌شود.")
+    replacements = models.TextField("تغییر کلمات و شکلک‌ها", blank=True, max_length=4000,
+        help_text="هر خط یک تغییر مانند «خبر => گزارش» یا «🔴 => 🟢». برای حذف فقط عبارت را بنویسید. این تغییرات بر تنظیمات مبدأ اولویت دارند.")
+    logo_action = models.CharField("لوگوی عکس", max_length=10, choices=LogoAction.choices,
+        default=LogoAction.DEFAULT, help_text="تا چهار لوگوی مرجع در کانال مبدأ و لوگوی جایگزین در مقصد تنظیم کنید.")
     skip_ads = models.BooleanField("حذف تبلیغات", default=True)
     replace_signature = models.BooleanField("جایگزینی امضا", default=True)
     sync_edits = models.BooleanField("همگام‌سازی ویرایش", default=True)
@@ -48,11 +61,29 @@ class CopyRule(TimeStampedModel):
         verbose_name_plural = "قوانین کپی"
 
     def __str__(self):
-        return f"{self.source} → {self.destination}"
+        return f"{self.source} ← {self.destination}"
+
+    def replacement_pairs(self):
+        for line in self.replacements.splitlines():
+            if line.strip():
+                phrase, _, replacement = line.partition("=>")
+                yield phrase.strip().lower(), replacement.strip()
 
     def clean(self):
+        seen = set()
+        for phrase, _ in self.replacement_pairs():
+            if not phrase or phrase in seen:
+                raise ValidationError({"replacements": "عبارت مبدأ خالی یا تکراری است."})
+            seen.add(phrase)
         if not (self.source_id and self.destination_id):
             return
+        if self.logo_action in (self.LogoAction.REMOVE, self.LogoAction.REPLACE):
+            source_brand = getattr(self.source, "branding", None)
+            if not source_brand or not any(source_brand.logo_references()):
+                raise ValidationError({"logo_action": "ابتدا لوگوی مرجع را در کانال مبدأ ثبت کنید."})
+            if self.logo_action == self.LogoAction.REPLACE and not getattr(
+                    getattr(self.destination, "branding", None), "logo", None):
+                raise ValidationError({"logo_action": "ابتدا لوگوی مقصد را ثبت کنید."})
         from platforms.registry import get_client_class
         if self.source_id == self.destination_id:
             raise ValidationError("مبدأ و مقصد نمی‌توانند یکی باشند.")
@@ -78,7 +109,7 @@ class SignaturePattern(TimeStampedModel):
     source = models.ForeignKey("bots.Channel", on_delete=models.CASCADE,
                                related_name="signature_patterns", verbose_name="کانال مبدأ")
     pattern = models.TextField("عبارت")
-    is_regex = models.BooleanField("regex", default=False)
+    is_regex = models.BooleanField("عبارت منظم", default=False)
     is_active = models.BooleanField("فعال", default=True)
 
     class Meta:
@@ -91,7 +122,7 @@ class SignaturePattern(TimeStampedModel):
 
 class AdKeyword(TimeStampedModel):
     """owner=None -> global. channel=None -> all channels of that owner."""
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, verbose_name="مالک", on_delete=models.CASCADE)
     channel = models.ForeignKey("bots.Channel", null=True, blank=True, on_delete=models.CASCADE,
                                 verbose_name="کانال مبدأ")
     keyword = models.CharField("کلمه کلیدی تبلیغ", max_length=200)
@@ -105,6 +136,9 @@ class AdKeyword(TimeStampedModel):
 
 
 class AdApproval(TimeStampedModel):
+    def __str__(self):
+        return f"استثنای تبلیغ شمارهٔ {self.pk}"
+
     rule = models.ForeignKey(CopyRule, on_delete=models.CASCADE, related_name="ad_approvals",
                              verbose_name="قانون کپی")
     fingerprint = models.CharField(max_length=64, editable=False)
@@ -119,6 +153,9 @@ class AdApproval(TimeStampedModel):
 class MessageLog(TimeStampedModel):
     OWNER_LOOKUP = "rule__owner"
 
+    def __str__(self):
+        return f"گزارش پیام شمارهٔ {self.pk}"
+
     class Status(models.TextChoices):
         PENDING = "pending", "در حال پردازش"
         AWAITING = "awaiting", "در انتظار تأیید"
@@ -126,19 +163,19 @@ class MessageLog(TimeStampedModel):
         SKIPPED = "skipped", "رد شد"
         FAILED = "failed", "ناموفق"
 
-    rule = models.ForeignKey(CopyRule, on_delete=models.CASCADE, related_name="logs")
-    source_message_id = models.CharField(max_length=50)
-    source_mode = models.CharField(max_length=20, default="bot", editable=False)
-    dest_message_id = models.CharField(max_length=50, blank=True)
-    status = models.CharField(max_length=10, choices=Status.choices)
+    rule = models.ForeignKey(CopyRule, verbose_name="قانون کپی", on_delete=models.CASCADE, related_name="logs")
+    source_message_id = models.CharField("شناسه پیام مبدأ", max_length=50)
+    source_mode = models.CharField("روش دریافت", max_length=20, default="bot", editable=False)
+    dest_message_id = models.CharField("شناسه پیام مقصد", max_length=50, blank=True)
+    status = models.CharField("وضعیت", max_length=10, choices=Status.choices)
     skip_reason = models.CharField("دلیل رد", max_length=100, blank=True)
-    error = models.TextField(blank=True)
-    has_media = models.BooleanField(default=False)
-    is_split = models.BooleanField(default=False)
+    error = models.TextField("خطا", blank=True)
+    has_media = models.BooleanField("دارای رسانه", default=False)
+    is_split = models.BooleanField("ارسال در چند بخش", default=False)
     removed_lines = models.JSONField("خطوط حذف‌شده", default=list, blank=True)
     logo_matches = models.JSONField("لوگوهای شناسایی‌شده", default=list, blank=True)
     preview = models.CharField("پیش‌نمایش", max_length=400, blank=True)
-    review_data = models.JSONField(null=True, editable=False)
+    review_data = models.JSONField("داده‌های بازبینی", null=True, editable=False)
 
     class Meta:
         unique_together = [("rule", "source_message_id")]

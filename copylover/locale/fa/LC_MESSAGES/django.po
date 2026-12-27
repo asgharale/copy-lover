@@ -1,0 +1,363 @@
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Copy Lover\n"
+"Language: fa\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Search apps and models..."
+msgstr "جست‌وجو در پنل"
+
+msgid "Search apps and models"
+msgstr "جست‌وجو در پنل"
+
+msgid "Type to search"
+msgstr "جست‌وجو کنید"
+
+msgid "Welcome back to"
+msgstr "خوش آمدید به"
+
+msgid "Filters"
+msgstr "فیلترها"
+
+msgid "Filter"
+msgstr "فیلتر"
+
+msgid "Reset filters"
+msgstr "بازنشانی فیلترها"
+
+msgid "Apply Filters"
+msgstr "اعمال فیلترها"
+
+msgid "Clear all filters"
+msgstr "پاک کردن فیلترها"
+
+msgid "Toggle filter"
+msgstr "نمایش یا بستن فیلتر"
+
+msgid "Toggle sorting"
+msgstr "تغییر ترتیب"
+
+msgid "Toggle sidebar"
+msgstr "نمایش یا بستن نوار کناری"
+
+msgid "Toggle password visibility"
+msgstr "نمایش یا پنهان کردن رمز"
+
+msgid "Toggle dark/light mode"
+msgstr "تغییر حالت روشن و تیره"
+
+msgid "Dark"
+msgstr "تیره"
+
+msgid "Light"
+msgstr "روشن"
+
+msgid "System"
+msgstr "هماهنگ با دستگاه"
+
+msgid "All applications"
+msgstr "همهٔ بخش‌ها"
+
+msgid "Command tool shortcuts"
+msgstr "میان‌برهای جست‌وجو"
+
+msgid "Changelist shortcuts"
+msgstr "میان‌برهای فهرست"
+
+msgid "Global shortcuts"
+msgstr "میان‌برهای عمومی"
+
+msgid "Available shortcuts"
+msgstr "میان‌برهای موجود"
+
+msgid "Open command tool"
+msgstr "باز کردن جست‌وجو"
+
+msgid "Open shortcuts list"
+msgstr "فهرست میان‌برها"
+
+msgid "Open selection"
+msgstr "باز کردن گزینه"
+
+msgid "Open selection in new tab"
+msgstr "باز کردن در زبانهٔ جدید"
+
+msgid "Navigate"
+msgstr "جابه‌جایی"
+
+msgid "No results found"
+msgstr "نتیجه‌ای پیدا نشد"
+
+msgid "Nothing matched your search"
+msgstr "موردی برای این جست‌وجو پیدا نشد"
+
+msgid "Recent searches"
+msgstr "جست‌وجوهای اخیر"
+
+msgid "No data"
+msgstr "داده‌ای ثبت نشده است"
+
+msgid "Not enough data."
+msgstr "دادهٔ کافی وجود ندارد."
+
+msgid "This page yielded into no results."
+msgstr "در این صفحه نتیجه‌ای وجود ندارد."
+
+msgid "Show counts"
+msgstr "نمایش تعداد"
+
+msgid "Hide counts"
+msgstr "پنهان کردن تعداد"
+
+msgid "Show all"
+msgstr "نمایش همه"
+
+msgid "Clear selection"
+msgstr "لغو انتخاب"
+
+msgid "Click here to select the objects across all pages"
+msgstr "انتخاب همهٔ موارد در همهٔ صفحه‌ها"
+
+msgid "Select action"
+msgstr "انتخاب عملیات"
+
+msgid "Select action to run"
+msgstr "عملیات را انتخاب کنید"
+
+msgid "Select all objects on this page for an action"
+msgstr "انتخاب تمام موارد این صفحه"
+
+msgid "Select record"
+msgstr "انتخاب مورد"
+
+msgid "Select value"
+msgstr "انتخاب مقدار"
+
+msgid "Select format"
+msgstr "انتخاب قالب"
+
+msgid "Select currency"
+msgstr "انتخاب واحد پول"
+
+msgid "Select"
+msgstr "انتخاب"
+
+msgid "Add new item"
+msgstr "افزودن مورد جدید"
+
+msgid "Create new record"
+msgstr "ثبت مورد جدید"
+
+msgid "Add row"
+msgstr "افزودن ردیف"
+
+msgid "Run the selected action"
+msgstr "اجرای عملیات انتخاب‌شده"
+
+msgid "Run"
+msgstr "اجرا"
+
+msgid "Save and view"
+msgstr "ذخیره و نمایش"
+
+msgid "Save as new"
+msgstr "ذخیره به‌عنوان مورد جدید"
+
+msgid "Save and continue editing"
+msgstr "ذخیره و ادامهٔ ویرایش"
+
+msgid "Save and add another"
+msgstr "ذخیره و افزودن مورد دیگر"
+
+msgid "Next"
+msgstr "بعدی"
+
+msgid "Previous"
+msgstr "قبلی"
+
+msgid "next"
+msgstr "بعدی"
+
+msgid "previous"
+msgstr "قبلی"
+
+msgid "Go back"
+msgstr "بازگشت"
+
+msgid "Close"
+msgstr "بستن"
+
+msgid "Cancel"
+msgstr "انصراف"
+
+msgid "Submit"
+msgstr "ثبت"
+
+msgid "Clear"
+msgstr "پاک کردن"
+
+msgid "Edit"
+msgstr "ویرایش"
+
+msgid "View"
+msgstr "مشاهده"
+
+msgid "Default"
+msgstr "پیش‌فرض"
+
+msgid "General"
+msgstr "عمومی"
+
+msgid "Unknown"
+msgstr "نامشخص"
+
+msgid "Reset to default"
+msgstr "بازگشت به پیش‌فرض"
+
+msgid "Recent actions"
+msgstr "فعالیت‌های اخیر"
+
+msgid "New"
+msgstr "جدید"
+
+msgid "Return to site"
+msgstr "بازگشت به سایت"
+
+msgid "View site"
+msgstr "نمایش سایت"
+
+msgid "Log in again"
+msgstr "ورود دوباره"
+
+msgid "You have been successfully logged out from the administration"
+msgstr "از پنل مدیریت خارج شدید"
+
+msgid "Choose file to upload"
+msgstr "انتخاب فایل"
+
+msgid "Current file"
+msgstr "فایل فعلی"
+
+msgid "Click to cancel"
+msgstr "برای لغو کلیک کنید"
+
+msgid "Click to download"
+msgstr "دریافت فایل"
+
+msgid "Image preview"
+msgstr "پیش‌نمایش تصویر"
+
+msgid "Record picture"
+msgstr "گرفتن عکس"
+
+msgid "Date from"
+msgstr "از تاریخ"
+
+msgid "Date to"
+msgstr "تا تاریخ"
+
+msgid "From"
+msgstr "از"
+
+msgid "To"
+msgstr "تا"
+
+msgid "Remove from sorting"
+msgstr "حذف از مرتب‌سازی"
+
+msgid "Sorting priority: %(priority_number)s"
+msgstr "اولویت مرتب‌سازی: %(priority_number)s"
+
+msgid "Manage user"
+msgstr "مدیریت کاربر"
+
+msgid "Manage group"
+msgstr "مدیریت گروه"
+
+msgid "User permissions"
+msgstr "مجوزهای کاربر"
+
+msgid "Group permissions"
+msgstr "مجوزهای گروه"
+
+msgid "Object permissions"
+msgstr "مجوزهای مورد"
+
+msgid "Permissions"
+msgstr "مجوزها"
+
+msgid "Non field specific"
+msgstr "خطای عمومی"
+
+msgid "Object"
+msgstr "مورد"
+
+msgid "Objects"
+msgstr "موارد"
+
+msgid "Changes"
+msgstr "تغییرات"
+
+msgid "Changed by"
+msgstr "ویرایش‌کننده"
+
+msgid "Change reason"
+msgstr "دلیل تغییر"
+
+msgid "Change History"
+msgstr "تاریخچهٔ تغییرات"
+
+msgid "New value"
+msgstr "مقدار جدید"
+
+msgid "Old value"
+msgstr "مقدار قبلی"
+
+msgid "Value"
+msgstr "مقدار"
+
+msgid "Field"
+msgstr "فیلد"
+
+msgid "Comment"
+msgstr "توضیح"
+
+msgid "True"
+msgstr "بله"
+
+msgid "False"
+msgstr "خیر"
+
+msgid "Update"
+msgstr "به‌روزرسانی"
+
+msgid "Link"
+msgstr "پیوند"
+
+msgid "Summary"
+msgstr "خلاصه"
+
+msgid "No, take me back"
+msgstr "خیر، بازگشت"
+
+msgid "This item will be deleted."
+msgstr "این مورد حذف می‌شود."
+
+msgid ""
+"This object doesn’t have a change history. It probably wasn’t added via this"
+" admin site."
+msgstr "این مورد تاریخچهٔ تغییرات ندارد."
+
+msgid "You don’t have permission to view or edit anything."
+msgstr "اجازهٔ مشاهده یا ویرایش ندارید."
+
+msgid "Welcome"
+msgstr "خوش آمدید"
+
+msgid "Select all %(total_count)s %(module_name)s"
+msgstr "انتخاب همهٔ %(module_name)s (%(total_count)s مورد)"
+
+msgid " By %(filter_title)s "
+msgstr " بر اساس %(filter_title)s "

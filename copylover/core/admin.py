@@ -1,7 +1,7 @@
-from django.contrib import admin
+from unfold.admin import ModelAdmin
 
 
-class OwnerScopedAdmin(admin.ModelAdmin):
+class OwnerScopedAdmin(ModelAdmin):
     """Non-superusers only see their own rows, and can only pick their own objects in dropdowns."""
     owner_lookup = "owner"      # path from this model to the owning User
 

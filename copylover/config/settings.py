@@ -44,6 +44,7 @@ if SCRIPT_PREFIX:
 # Application definition
 
 INSTALLED_APPS = [
+    "unfold.apps.BasicAppConfig",
     "config.admin.CopyloverAdminConfig",
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -135,12 +136,22 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
 STATIC_URL = SCRIPT_PREFIX + "/static/"
+UNFOLD = {
+    "SITE_TITLE": "کپی‌لاور",
+    "SITE_HEADER": "کپی‌لاور",
+    "SITE_SYMBOL": "dynamic_feed",
+    "SITE_URL": None,
+    "STYLES": [lambda request: STATIC_URL + "admin/copylover.css"],
+    "SCRIPTS": [lambda request: STATIC_URL + "admin/mobile-tables.js"],
+    "SIDEBAR": {"show_search": True, "show_all_applications": True},
+}
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 
 
 AUTH_USER_MODEL = "accounts.User"
 LANGUAGE_CODE = "fa"
+LOCALE_PATHS = [BASE_DIR / "locale"]
 LANGUAGES = [("fa", "فارسی")]
 TIME_ZONE = "Asia/Tehran"
 

@@ -96,7 +96,7 @@ def _overlaps(box, previous):
 
 
 def replace_logos(photo, logo, matches):
-    """Reconstruct the background around each detected logo, then place the destination logo."""
+    """Reconstruct the background, then optionally place the destination logo."""
     boxes = []
     for match in sorted(matches, key=lambda match: match["score"], reverse=True):
         x, y, width, height = match["box"]
@@ -125,6 +125,8 @@ def replace_logos(photo, logo, matches):
         photo.paste(patch, (x1, y1))
         replaced.append((x1, y1, width, height))
 
+    if logo is None:
+        return bool(replaced)
     for x, y, width, height in replaced:
         fitted = ImageOps.contain(logo, (width, height), Image.Resampling.LANCZOS)
         photo.paste(fitted, (x + (width - fitted.width) // 2, y + (height - fitted.height) // 2), fitted)

@@ -269,6 +269,13 @@ class RulesSection(Section):
     ]
     edit_steps = {
         "mode": Step("mode", "کدام پیام‌ها کپی شوند؟", "choice", choices=list(CopyRule.Mode.choices), label="نوع پیام"),
+        "prefix": Step("prefix", "متن بالای پیام را بفرستید.", optional=True, label="متن ابتدا"),
+        "suffix": Step("suffix", "متن پایین پیام را بفرستید. با پاک کردن، امضای مقصد استفاده می‌شود.",
+                       optional=True, label="متن انتها"),
+        "replacements": Step("replacements", "در هر خط یک تغییر بنویسید، مانند «خبر => گزارش» یا «🔴 => 🟢». برای حذف فقط عبارت را بنویسید.",
+                             optional=True, label="کلمات و شکلک‌ها"),
+        "logo_action": Step("logo_action", "با لوگوهای مبدأ چه شود؟", "choice",
+                            choices=CopyRule.LogoAction.choices, label="لوگوی عکس"),
         "dedup_policy": Step("dedup_policy", "با خبر تکراری چه شود؟", "choice",
                              choices=list(CopyRule.DedupPolicy.choices), label="خبر تکراری"),
         "dedup_window_days": Step("dedup_window_days", "بازه بررسی تکراری (۱ تا ۳۰ روز):", "int", min=1, max=30,
@@ -285,6 +292,8 @@ class RulesSection(Section):
 
     def detail(self, o):
         return (f"🔁 {o.source.title} ➜ {o.destination.title}\nنوع پیام: {o.get_mode_display()}\n"
+                f"ابتدا: {snippet(o.prefix, 80) or '—'}\nانتها: {snippet(o.suffix, 80) or 'امضای مقصد'}\n"
+                f"تغییرات: {snippet(o.replacements, 120) or '—'}\nلوگو: {o.get_logo_action_display()}\n"
                 f"خبر تکراری: {o.get_dedup_policy_display()} (بازه {o.dedup_window_days} روز، "
                 f"آستانه {round(o.dedup_threshold * 100)}٪)")
 

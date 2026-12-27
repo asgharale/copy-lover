@@ -2,7 +2,7 @@
 {% block content %}
 <p><a href="{% url 'admin:routing_copyrule_change' rule.pk %}">{{ rule }}</a></p>
 <p>با تنظیمات ذخیره‌شده، حتی اگر قانون خاموش باشد، متن نمونه را امتحان کنید. این پیش‌نمایش بدون انتشار، پردازش تصویر، بررسی تکرار یا فراخوانی هوش مصنوعی انجام می‌شود.</p>
-<form method="post">
+<form method="post" class="copylover-report cl-preview">
   {% csrf_token %}
   {{ form.as_p }}
   <button type="submit" class="button">نمایش نتیجه</button>

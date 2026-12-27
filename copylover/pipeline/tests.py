@@ -1,6 +1,6 @@
 import json
 from io import BytesIO
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import httpx
 from cryptography.fernet import Fernet
@@ -11,6 +11,7 @@ from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from PIL import Image, ImageDraw
 
 from bots.models import Bot, Branding, Channel
@@ -19,10 +20,10 @@ from intelligence.signatures import channel_hints
 from platforms.base import IncomingMessage, MediaType, SentMessage
 from routing.models import AdApproval, AdKeyword, CopyRule, MessageLog
 
-from .tasks import analyze_message, publish_message
+from .tasks import analyze_message, publish_message, queue_channel_message
 from .context import Context, Skip
 from .runner import analyze_text
-from .steps import ads
+from .steps import ads, filters
 from .steps.media import prepare_item
 from .steps.publish import publish
 
@@ -54,6 +55,13 @@ class ChannelAnalysisTests(TestCase):
         self.assertNotContains(dashboard, "recent-actions-module")
         self.assertNotContains(dashboard, "آمار خطوط")
         row, = dashboard.context["daily"]
+        self.assertContains(dashboard, 'id="cl-trend"')
+        self.assertContains(dashboard, 'id="cl-share"')
+        self.assertContains(dashboard, 'dir="rtl"')
+        self.assertContains(dashboard, 'admin/copylover.css')
+        self.assertEqual(len(dashboard.context["chart"]["days"]), 7)
+        self.assertEqual(dashboard.context["chart"]["rows"], [
+            {"day": 6, "route": self.rule.pk, "copied": 1, "failed": 1, "skipped": 0, "pending": 0}])
         self.assertEqual((row["copied"], row["failed"]), (1, 1))
         logs = self.client.get(row["url"])
         self.assertEqual(logs.status_code, 200)
@@ -99,6 +107,59 @@ class ChannelAnalysisTests(TestCase):
         cls.source = Channel.objects.create(bot=bot, title="Source", external_id="-1001")
         cls.destination = Channel.objects.create(bot=bot, title="Destination", external_id="-1002")
         cls.rule = CopyRule.objects.create(source=cls.source, destination=cls.destination)
+
+    def test_mohamadreza_copy_channel_to_two_user_channels(self):
+        user = get_user_model().objects.create_user("mohamadreza")
+        bot = Bot.objects.create(owner=user, platform="eitaa", name="Local test", token="dummy")
+        source = Channel.objects.create(bot=bot, title="Copy", external_id="@test_source",
+                                        source_mode=Channel.SourceMode.EITAA_PUBLIC)
+        source.keywords.create(keyword="خبر", replacement="گزارش")
+        first = Channel.objects.create(bot=bot, title="Test A", external_id="-11")
+        second = Channel.objects.create(bot=bot, title="Test B", external_id="-12")
+        Branding.objects.create(channel=first, signature="امضای قدیمی")
+        a = CopyRule.objects.create(source=source, destination=first, prefix="بالا", suffix="پایین",
+                                    mode=CopyRule.Mode.TEXT_ONLY, replacements="خبر => فوری\n🔴 => 🟢\nحذف",
+                                    skip_ads=False, replace_signature=False)
+        b = CopyRule.objects.create(source=source, destination=second, replacements="🔴",
+                                    skip_ads=False, replace_signature=False)
+        a.full_clean()
+        b.full_clean()
+        source.set_watching(True)
+        source.refresh_from_db()
+        msg = IncomingMessage("eitaa", "@test_source", "channel", "local-test", source_mode="eitaa_public",
+                              text="🔴 خبر حذف", watch_started_at=source.watch_started_at.isoformat(),
+                              published_at=(timezone.now() + timezone.timedelta(seconds=1)).isoformat())
+        api = Mock(text_limit=4096, send_text=Mock(return_value=SentMessage("1")))
+        with (patch("pipeline.tasks.analyze_message.delay", side_effect=analyze_message.run),
+              patch("pipeline.tasks.publish_message.delay", side_effect=publish_message.run),
+              patch("pipeline.steps.publish.get_client", return_value=api)):
+            queue_channel_message(source, msg)
+        self.assertCountEqual(api.send_text.call_args_list, [
+            call("-11", "بالا\n\n🟢 فوری\n\nپایین"), call("-12", "گزارش حذف")])
+        msg.media_type = MediaType.PHOTO
+        with self.assertRaisesRegex(Skip, "mode_text_only"):
+            filters.run(Context(a, msg))
+        call_command("setup_groups", verbosity=0)
+        user.is_staff = True
+        user.save()
+        user.groups.add(Group.objects.get(name="customers"))
+        self.client.force_login(user)
+        for role, expected in [("source", {source.pk}), ("destination", {first.pk, second.pk})]:
+            page = self.client.get(reverse("admin:bots_channel_changelist"), {"role": role})
+            self.assertEqual({row.pk for row in page.context["cl"].result_list}, expected)
+        page = self.client.get(reverse("admin:routing_copyrule_change", args=[a.pk]))
+        for name in ("prefix", "suffix", "replacements", "logo_action"):
+            self.assertContains(page, f'name="{name}"')
+
+    def test_invalid_rule_customizations(self):
+        for value in ("=> missing", "one => two\nONE"):
+            self.rule.replacements = value
+            with self.assertRaises(ValidationError):
+                self.rule.full_clean()
+        self.rule.replacements = ""
+        self.rule.logo_action = CopyRule.LogoAction.REMOVE
+        with self.assertRaises(ValidationError):
+            self.rule.full_clean()
 
     def test_keyword_limit_is_per_channel_and_existing_keywords_can_be_edited(self):
         for number in range(10):
@@ -275,6 +336,18 @@ class ChannelAnalysisTests(TestCase):
             self.assertGreater(red - green, 100)
             for actual, expected in zip(result.getpixel((90, 68)), (173, 196, 160)):
                 self.assertAlmostEqual(actual, expected, delta=20)
+
+        ctx.rule.destination.branding.apply_logo = False
+        with patch("platforms.eitaa.public_preview.download_media", return_value=png(photo)):
+            ctx.rule.logo_action = CopyRule.LogoAction.REPLACE
+            self.assertEqual(prepare_item(ctx, Mock(), MediaType.PHOTO, "photo"), data)
+            ctx.rule.logo_action = CopyRule.LogoAction.REMOVE
+            removed = prepare_item(ctx, Mock(), MediaType.PHOTO, "photo")
+            with Image.open(BytesIO(removed)) as result:
+                for actual, expected in zip(result.getpixel((116, 84)), (173, 196, 160)):
+                    self.assertAlmostEqual(actual, expected, delta=20)
+            ctx.rule.logo_action = CopyRule.LogoAction.KEEP
+            self.assertEqual(prepare_item(ctx, Mock(), MediaType.PHOTO, "photo"), png(photo))
 
     def test_public_source_admin_saves_watch_setting_and_owner_scoped_ad_keyword(self):
         call_command("setup_groups", verbosity=0)
