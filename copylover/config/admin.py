@@ -2,6 +2,7 @@ from datetime import datetime, time, timedelta
 from urllib.parse import urlencode
 
 from unfold.sites import UnfoldAdminSite
+from django.conf import settings
 from django.contrib.admin.apps import AdminConfig
 from django.db.models import Count, Q
 from django.db.models.functions import TruncDate
@@ -133,6 +134,7 @@ class CopyloverAdminSite(UnfoldAdminSite):
                     "created_at__lt": next_start.isoformat(),
                 })
         return super().index(request, {"copylover_shortcuts": links, "stats": stats,
+                                       "dashboard_js": settings.COPYLOVER_DASHBOARD_JS,
                                        "daily": daily, "chart": chart, **(extra_context or {})})
 
 

@@ -1,5 +1,4 @@
 {% extends "admin/index.html" %}
-{% load static %}
 
 {% block coltype %}{% if customer_navigation %}colM{% else %}{{ block.super }}{% endif %}{% endblock %}
 {% block sidebar %}{% if not customer_navigation %}{{ block.super }}{% endif %}{% endblock %}
@@ -28,9 +27,15 @@
     </select>
   </header>
   <div class="cl-plots">
-    <div><canvas id="cl-trend" role="img" aria-label="تعداد روزانهٔ پیام‌ها به تفکیک وضعیت"></canvas></div>
-    <div class="cl-ring"><canvas id="cl-share" role="img" aria-label="سهم هر وضعیت در هفت روز اخیر"></canvas>
-      <div><strong id="cl-rate"></strong><small>کپی موفق</small></div>
+    {# Chart.js measures the parent on resize. Keep its height independent of the canvas even without CSS. #}
+    <div style="position:relative;min-width:0;height:var(--cl-trend-height,14rem)">
+      <canvas id="cl-trend" role="img" aria-label="تعداد روزانهٔ پیام‌ها به تفکیک وضعیت"></canvas>
+    </div>
+    <div class="cl-ring" style="position:relative;min-width:0;height:var(--cl-ring-height,14rem)">
+      <canvas id="cl-share" role="img" aria-label="سهم هر وضعیت در هفت روز اخیر"></canvas>
+      <div style="position:absolute;inset:0;display:grid;place-content:center;text-align:center;pointer-events:none">
+        <strong id="cl-rate"></strong><small>کپی موفق</small>
+      </div>
     </div>
   </div>
   <div id="cl-key" aria-live="polite"></div>
@@ -39,7 +44,7 @@
 {{ chart.rows|json_script:"cl-rows" }}
 {{ chart.days|json_script:"cl-days" }}
 {% endif %}
-<script src="{% static 'admin/copylover.js' %}" defer></script>
+<script src="{{ dashboard_js }}" defer></script>
 {% endif %}
 {% if copylover_shortcuts %}
 <h2 class="cl-quick-title">دسترسی سریع</h2>

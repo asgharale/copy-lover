@@ -58,7 +58,10 @@ class ChannelAnalysisTests(TestCase):
         self.assertContains(dashboard, 'id="cl-trend"')
         self.assertContains(dashboard, 'id="cl-share"')
         self.assertContains(dashboard, 'dir="rtl"')
-        self.assertContains(dashboard, 'admin/copylover.css')
+        for asset in ("copylover.css", "copylover.js", "mobile-tables.js"):
+            self.assertContains(dashboard, f"admin/{asset}?v=")
+        for chart in ("trend", "ring"):
+            self.assertContains(dashboard, f"height:var(--cl-{chart}-height,14rem)")
         self.assertEqual(len(dashboard.context["chart"]["days"]), 7)
         self.assertEqual(dashboard.context["chart"]["rows"], [
             {"day": 6, "route": self.rule.pk, "copied": 1, "failed": 1, "skipped": 0, "pending": 0}])

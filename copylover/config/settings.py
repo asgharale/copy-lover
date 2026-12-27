@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
+import hashlib
 import os
 from pathlib import Path
 
@@ -136,13 +137,23 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
 STATIC_URL = SCRIPT_PREFIX + "/static/"
+
+
+def _admin_asset(filename):
+    # The native proxy caches static files for a week. Change URLs with content.
+    path = BASE_DIR / "static" / "admin" / filename
+    version = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+    return f"{STATIC_URL}admin/{filename}?v={version}"
+
+
+COPYLOVER_DASHBOARD_JS = _admin_asset("copylover.js")
 UNFOLD = {
     "SITE_TITLE": "کپی‌لاور",
     "SITE_HEADER": "کپی‌لاور",
     "SITE_SYMBOL": "dynamic_feed",
     "SITE_URL": None,
-    "STYLES": [lambda request: STATIC_URL + "admin/copylover.css"],
-    "SCRIPTS": [lambda request: STATIC_URL + "admin/mobile-tables.js"],
+    "STYLES": [_admin_asset("copylover.css")],
+    "SCRIPTS": [_admin_asset("mobile-tables.js")],
     "SIDEBAR": {"show_search": True, "show_all_applications": True},
 }
 STATIC_ROOT = BASE_DIR / "staticfiles"

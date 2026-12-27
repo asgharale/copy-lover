@@ -38,12 +38,15 @@ html[lang="fa"] :is(button,input,textarea,select,option) {
 #cl-route { background: var(--darkened-bg); max-width: 100%; padding: .6rem; border-radius: .6rem; }
 #cl-route option { color: #242135; background: white; }
 .cl-plots { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 2rem; }
-.cl-plots > div { position: relative; height: 14rem; min-width: 0; }
 #cl-key { justify-content: center; margin-top: 1.5rem; gap: 1.25rem; }
 #cl-key span::before { content: ''; display: inline-block; background: var(--swatch); width: .65rem; height: .65rem; border-radius: 50%; margin-inline-end: .4rem; }
 @media (max-width: 720px) {
-    .cl-plots { grid-template-columns: minmax(0, 1fr); }
-    .cl-plots > div:last-child { height: 10rem; }
+    .cl-plots {
+        grid-template-columns: minmax(0, 1fr);
+        --cl-trend-height: 10.5rem;
+        --cl-ring-height: 8rem;
+        gap: 1rem;
+    }
 }
 .copylover-shortcuts {
     display: grid;
@@ -129,10 +132,6 @@ html[lang="fa"] :is(button,input,textarea,select,option) {
 .cl-overview nav strong { font-size:1.75rem; margin:0; line-height:1.25; }
 .cl-overview p { font-size:.8rem; line-height:1.9; }
 .cl-panel small { display:block; margin-top:.25rem; }
-.cl-ring > div {
-    position:absolute; inset:0; display:grid; place-content:center;
-    pointer-events:none; text-align:center;
-}
 .cl-ring strong { font-size:1.6rem; font-weight:800; }
 #cl-key { border-top:1px solid var(--hairline-color); padding-top:1rem; }
 .cl-quick-title { font-size:1.05rem; font-weight:700; margin-bottom:.9rem; }
@@ -172,9 +171,6 @@ html[lang="fa"] :is(button,input,textarea,select,option) {
     .cl-panel { padding:.9rem; }
     .cl-panel header { margin-bottom:.75rem; }
     #cl-route { width:100%; text-overflow:ellipsis; }
-    .cl-plots { gap:1rem; }
-    .cl-plots > div:first-child { height:10.5rem; }
-    .cl-plots > div:last-child { height:8rem; }
     .cl-ring strong { font-size:1.15rem; }
     #cl-key { display:grid; grid-template-columns:1fr 1fr; gap:.6rem; margin-top:.85rem; font-size:.78rem; }
     .copylover-shortcuts { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem; }
