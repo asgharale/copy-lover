@@ -42,6 +42,110 @@ def png(image):
     },
 )
 class ChannelAnalysisTests(TestCase):
+    @staticmethod
+    def animation(end="blue"):
+        buf = BytesIO()
+        Image.new("RGB", (64, 64), "red").save(
+            buf, "GIF", save_all=True, duration=500,
+            append_images=[Image.new("RGB", (64, 64), end)])
+        return buf.getvalue()
+
+    def test_reference_fields_and_validation(self):
+        from bots.admin import BrandingForm
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.client.force_login(get_user_model().objects.create_superuser("media-admin"))
+        page = self.client.get(reverse("admin:bots_channel_change", args=[self.source.pk]))
+        for field in Branding.PHOTO_FILTERS + Branding.GIF_FILTERS:
+            self.assertContains(page, field)
+        data = {"channel": self.source.pk, "logo_position": "br"}
+        photo = png(Image.new("RGB", (64, 64), "red"))
+        bad = BrandingForm(data, {"caption_gif_1": SimpleUploadedFile("logo.png", photo)})
+        self.assertIn("caption_gif_1", bad.errors)
+        form = BrandingForm(data, {"caption_gif_2": SimpleUploadedFile("logo.gif", self.animation()),
+                                   "caption_photo_1": SimpleUploadedFile("logo.png", photo)})
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.save().caption_gif_2.read(), self.animation())
+
+    def test_mixed_album_filters_whole_files_in_order(self):
+        logo = Image.new("RGB", (96, 96), "red")
+        Branding.objects.create(channel=self.source, caption_photo_2=ContentFile(png(logo), "logo.png"),
+                                caption_gif_1=ContentFile(self.animation(), "logo.gif"))
+        news = Image.new("RGB", (512, 512), "white")
+        news.paste(logo)
+        jpeg = BytesIO()
+        logo.resize((128, 128)).save(jpeg, "JPEG")
+        files = {"first": jpeg.getvalue(), "news": png(news), "clip": b"ordinary video",
+                 "last": self.animation()}
+        msg = IncomingMessage("telegram", "-1001", "channel", "7", text="خبر", media_type=MediaType.PHOTO,
+                              album=[{"media_type": mt, "file_id": key} for mt, key in
+                                     zip(["photo", "photo", "video", "animation"], files)])
+        api = Mock(can_album=True, caption_limit=1024, text_limit=4096)
+        api.download_file_to.side_effect = lambda key, out: out.write(files[key])
+        api.send_album.return_value = [SentMessage("1"), SentMessage("2")]
+        ctx = Context(self.rule, msg)
+        with patch("pipeline.steps.publish.get_client", return_value=api):
+            publish(ctx)
+            self.assertEqual([x["image"] for x in ctx.logo_matches], [1, 4])
+            self.assertEqual([it.file for it in api.send_album.call_args.args[1]], ["news", "clip"])
+            self.assertEqual(api.send_album.call_args.args[2], "خبر")
+            msg.album = [msg.album[0], msg.album[-1]]
+            self.assertFalse(publish(Context(self.rule, msg)).has_media)
+            api.send_text.assert_called_once_with("-1002", "خبر")
+            with self.assertRaisesRegex(Skip, "logo_only"):
+                publish(Context(self.rule, msg, has_body=False))
+            api.send_media.assert_not_called()
+
+    def test_animation_checks_later_frames_and_transcoded_mp4(self):
+        import tempfile
+        import cv2
+        import numpy as np
+        from intelligence.caption_media import matching_filter
+
+        brand = Branding.objects.create(channel=self.source, caption_gif_2=ContentFile(self.animation(), "logo.gif"))
+        ctx = Context(self.rule, IncomingMessage("telegram", "-1001", "channel", "8"))
+        self.assertIsNone(matching_filter(ctx, brand, self.animation("green")))
+        with tempfile.TemporaryDirectory() as folder:
+            path = folder + "/logo.mp4"
+            writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), 10, (64, 64))
+            try:
+                for i in range(10):
+                    writer.write(np.full((64, 64, 3), (0, 0, 255) if i < 5 else (255, 0, 0), np.uint8))
+            finally:
+                writer.release()
+            with open(path, "rb") as stream:
+                self.assertEqual(matching_filter(ctx, brand, stream.read()), {"slot": 2, "removed_file": "gif"})
+
+    def test_eitaa_mixed_public_post_through_sendfile(self):
+        from platforms.eitaa.external import EitaaClient
+        from platforms.eitaa.public_preview import parse_preview
+        html = """
+        <div class="etme_channel_history"><div class="etme_widget_message" data-post="news/13">
+          <div class="etme_widget_message_date"><time datetime="2026-01-01T10:00:00Z"></time></div>
+          <div class="etme_widget_message_text">خبر</div>
+          <video><source src="/download_aa"></video>
+          <div class="etme_widget_message_gif_wrap"><img data-src="/download_bb"></div>
+          <div class="etme_widget_message_photo_wrap"><img src="/download_cc"></div>
+          <div class="etme_widget_message_video_player not_supported"></div>
+        </div></div>"""
+        _, [(_, msg)] = parse_preview(html, "news")
+        self.assertEqual(msg.text, "خبر\n\nhttps://eitaa.com/news/13")
+        Branding.objects.create(channel=self.source, caption_gif_1=ContentFile(self.animation(), "logo.gif"))
+        uploads = []
+
+        def download(url, output):
+            output.write(self.animation() if url.endswith("bb") else url[-2:].encode())
+
+        def post(url, data, files):
+            uploads.append((url.split("/")[-1], data["caption"], files["file"][1].read()))
+            return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+
+        with (patch("pipeline.steps.publish.get_client", return_value=EitaaClient("test")),
+              patch("platforms.eitaa.public_preview.download_media", side_effect=download),
+              patch("platforms.eitaa.external._http.post", side_effect=post)):
+            publish(Context(self.rule, msg))
+        self.assertEqual(uploads, [("sendFile", msg.text, b"aa"), ("sendFile", "", b"cc")])
+
     def test_customer_daily_stats_link_to_scoped_message_log(self):
         user = self.source.owner
         call_command("setup_groups")

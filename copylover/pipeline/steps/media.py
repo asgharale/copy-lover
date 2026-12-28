@@ -6,6 +6,7 @@ from typing import BinaryIO
 from asgiref.sync import async_to_sync
 from PIL import Image, ImageOps
 
+from intelligence.caption_media import MAX_BYTES, matching_filter
 from platforms.base import MediaType
 from platforms.registry import get_client
 
@@ -56,12 +57,18 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
     explicit = is_photo and action in (rule.LogoAction.REMOVE, rule.LogoAction.REPLACE)
     wants_logo = bool(is_photo and action == rule.LogoAction.DEFAULT
                       and branding and branding.apply_logo and branding.logo)
-    source_branding = getattr(src, "branding", None) if is_photo and action != rule.LogoAction.KEEP else None
-    references = list(source_branding.logo_references()) if source_branding else []
+    source_branding = getattr(src, "branding", None)
+    references = (list(source_branding.logo_references())
+                  if source_branding and is_photo and action != rule.LogoAction.KEEP else [])
+    check_file = source_branding and media_type in (
+        MediaType.PHOTO, MediaType.ANIMATION, MediaType.VIDEO, MediaType.DOCUMENT
+    ) and any(getattr(source_branding, name) for name in (
+        source_branding.GIF_FILTERS if media_type in (MediaType.VIDEO, MediaType.ANIMATION)
+        else source_branding.PHOTO_FILTERS + source_branding.GIF_FILTERS))
     if explicit and not references:
         raise ValueError("Missing source logo references")
     same_bot = not (account_source or bale_preview or eitaa_preview) and src.bot_id == dst.bot_id
-    if same_bot and not (wants_logo or references):
+    if same_bot and not (wants_logo or references or check_file):
         return file_id
     output = stack.enter_context(TemporaryFile()) if stack is not None else None
     options = {"output": output} if output is not None else {}
@@ -85,15 +92,21 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
             else:
                 src_client.download_file_to(file_id, output)
     except Exception:
-        if same_bot and not wants_logo and not explicit:
+        if same_bot and not wants_logo and not explicit and not check_file:
             log.exception("Photo unavailable for logo detection")
             return file_id
         raise
     if output is not None:
         output.seek(0)
-        if not (wants_logo or references):
+        if not (wants_logo or references or check_file):
             return output
-        data = output.read()
+        data = output.read() if wants_logo or references else output.read(MAX_BYTES + 1)
+        output.seek(0)
+    if check_file:
+        match = matching_filter(ctx, source_branding, data)
+        if match:
+            ctx.logo_matches.append({"image": image_index, **match})
+            return None
     matches = []
     if references:
         try:

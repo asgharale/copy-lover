@@ -368,6 +368,10 @@ class LogsSection(Section):
         for r in (o.removed_lines or [])[:5]:
             lines.append(f"✂️ {snippet(r.get('line', ''), 60)} ({r.get('reason')})")
         for match in o.logo_matches[:8]:
+            if match.get("removed_file"):
+                kind = "گیف" if match["removed_file"] == "gif" else "عکس"
+                lines.append(f"حذف فایل {match['image']} به دلیل تطابق با {kind} نمونهٔ {match['slot']}")
+                continue
             lines.append(f"🖼 لوگوی {match['slot']} در عکس {match['image']} ({match['score']:.0%})")
         return "\n".join(lines)
 

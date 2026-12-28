@@ -1,7 +1,8 @@
 from contextlib import ExitStack
 from dataclasses import dataclass
 
-from platforms.base import MediaItem, MediaType
+from platforms.base import MediaItem, MediaType, PlatformError
+from ..context import Skip
 from platforms.registry import get_client
 from routing.models import CopyRule
 from .media import prepare_item
@@ -29,36 +30,66 @@ def split_text(text: str, limit: int) -> list[str]:
     return parts or [""]
 
 
-def _publish_album(ctx, client, chat, text) -> Published:
-    with ExitStack() as stack:
-        return _publish_album_files(ctx, client, chat, text, stack)
+def _send_text(client, chat, text):
+    parts = split_text(text, client.text_limit)
+    first = client.send_text(chat, parts[0])
+    for part in parts[1:]:
+        client.send_text(chat, part)
+    return Published(first.message_id, False, len(parts) > 1)
+
+
+def _caption_only(ctx, client, chat):
+    if not ctx.has_body or not ctx.text.strip():
+        raise Skip("logo_only")
+    return _send_text(client, chat, ctx.text)
+
+
+def _batches(items, can_album):
+    batch = []
+    for item in items:
+        groupable = can_album and item.media_type in (MediaType.PHOTO, MediaType.VIDEO)
+        if batch and (not groupable or len(batch) == 10):
+            yield batch
+            batch = []
+        if groupable:
+            batch.append(item)
+        else:
+            yield [item]
+    if batch:
+        yield batch
 
 
 def _publish_album_files(ctx, client, chat, text, stack) -> Published:
     items = []
     for index, it in enumerate(ctx.msg.album, start=1):
         mt = MediaType(it["media_type"])
-        items.append(MediaItem(mt, prepare_item(ctx, client, mt, it["file_id"], index, stack), it.get("file_name")))
+        file = prepare_item(ctx, client, mt, it["file_id"], index, stack)
+        if file is not None:
+            items.append(MediaItem(mt, file, it.get("file_name")))
+    if not items:
+        return _caption_only(ctx, client, chat)
     inline = len(text) <= client.caption_limit
     caption = text if inline else ""
     first_id = ""
-    if client.can_album and len(items) > 1:
-        for n in range(0, len(items), 10):                  # albums hold at most 10 items
-            batch = items[n:n + 10]
-            batch_caption = caption if n == 0 else ""
+    delivered = 0
+    try:
+        for batch in _batches(items, client.can_album):
+            batch_caption = caption if not delivered else ""
             if len(batch) == 1:
                 item = batch[0]
                 sent = [client.send_media(chat, item.media_type, item.file, batch_caption, filename=item.filename)]
             else:
                 sent = client.send_album(chat, batch, batch_caption)
             first_id = first_id or sent[0].message_id
-    else:
-        for n, it in enumerate(items):
-            s = client.send_media(chat, it.media_type, it.file, caption if n == 0 else "", filename=it.filename)
-            first_id = first_id or s.message_id
-    if text and not inline:
-        for p in split_text(text, client.text_limit):
-            client.send_text(chat, p)
+            delivered += len(batch)
+        if text and not inline:
+            for p in split_text(text, client.text_limit):
+                client.send_text(chat, p)
+    except PlatformError as exc:
+        if delivered:
+            # Retrying the whole job would duplicate delivered files.
+            raise PlatformError(f"ارسال آلبوم پس از {delivered} فایل متوقف شد: {exc}", code=400) from exc
+        raise
     return Published(first_id, True, True)                  # several messages: edits are not synced
 
 
@@ -70,16 +101,15 @@ def publish(ctx) -> Published:
 
     text_only = ctx.rule.mode == CopyRule.Mode.CLEAN_TEXT
     if msg.album and not text_only:
-        return _publish_album(ctx, client, chat, text)
+        with ExitStack() as stack:
+            return _publish_album_files(ctx, client, chat, text, stack)
 
     if text_only or msg.media_type == MediaType.NONE:
-        parts = split_text(text, client.text_limit)
-        first = client.send_text(chat, parts[0])
-        for p in parts[1:]:
-            client.send_text(chat, p)
-        return Published(first.message_id, False, len(parts) > 1)
+        return _send_text(client, chat, text)
 
     file = prepare_item(ctx, client, msg.media_type, msg.media_file_id)
+    if file is None:
+        return _caption_only(ctx, client, chat)
     if len(text) <= client.caption_limit:
         sent = client.send_media(chat, msg.media_type, file, text, filename=msg.media_file_name)
         return Published(sent.message_id, True, False)

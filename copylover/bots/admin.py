@@ -100,6 +100,19 @@ class BotAdmin(OwnerScopedAdmin):
 
 
 class BrandingForm(forms.ModelForm):
+    def clean(self):
+        data = super().clean()
+        for field in Branding.PHOTO_FILTERS + Branding.GIF_FILTERS:
+            upload = data.get(field)
+            if not upload or field not in self.changed_data:
+                continue
+            from intelligence.caption_media import validate_reference
+            try:
+                validate_reference(upload, field in Branding.GIF_FILTERS)
+            except ValidationError as exc:
+                self.add_error(field, exc)
+        return data
+
     class Meta:
         model = Branding
         fields = "__all__"
@@ -115,6 +128,19 @@ class BrandingInline(StackedInline):
     can_delete = False
     extra = 1
     max_num = 1
+    verbose_name_plural = "رسانه و امضای کانال"
+    fieldsets = (
+        ("کانال مبدأ · حذف فایل تکراری و ارسال فقط متن", {
+            "description": "خودِ عکس یا گیف کامل لوگو را بارگذاری کنید، نه برش لوگو. حداکثر دو عکس و دو گیف، هر فایل تا ۸ مگابایت. "
+                           "در آلبوم فقط موارد مطابق حذف می‌شوند. اگر چیزی باقی نماند و پیام متن نداشته باشد، ارسال نمی‌شود. "
+                           "برای غیرفعال کردن، نمونه‌ها را پاک کنید. برای حفظ سایر عکس‌ها و فیلم‌ها، نوع پیام قانون را «همه» بگذارید.",
+            "fields": (Branding.PHOTO_FILTERS, Branding.GIF_FILTERS),
+        }),
+        ("امضا و ویرایش لوگوی داخل عکس", {
+            "description": "این تنظیمات برای درج یا تغییر لوگوی روی عکس است و خود عکس را حذف نمی‌کند.",
+            "fields": ("signature", *Branding.LOGO_FIELDS, "logo_position", "apply_logo"),
+        }),
+    )
 
 
 class SignatureInline(TabularInline):

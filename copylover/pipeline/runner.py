@@ -15,5 +15,6 @@ def analyze_text(ctx, *, approved_ad=False) -> None:
 
 def format_for_destination(ctx):
     clean_text.run(ctx)
+    ctx.has_body = bool(ctx.text.strip())
     branding.run(ctx)
     clean_text.run(ctx)

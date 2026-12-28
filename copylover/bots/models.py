@@ -136,6 +136,8 @@ class Channel(TimeStampedModel):
 
 class Branding(TimeStampedModel):
     LOGO_FIELDS = ("logo", "logo_2", "logo_3", "logo_4")
+    PHOTO_FILTERS = ("caption_photo_1", "caption_photo_2")
+    GIF_FILTERS = ("caption_gif_1", "caption_gif_2")
 
     class LogoPosition(models.TextChoices):
         TL = "tl", "بالا چپ"
@@ -146,6 +148,10 @@ class Branding(TimeStampedModel):
 
     channel = models.OneToOneField(Channel, on_delete=models.CASCADE, related_name="branding")
     signature = models.TextField("امضای کانال", blank=True)
+    caption_photo_1 = models.ImageField("عکس نمونهٔ ۱", upload_to="caption_refs/", blank=True)
+    caption_photo_2 = models.ImageField("عکس نمونهٔ ۲", upload_to="caption_refs/", blank=True)
+    caption_gif_1 = models.ImageField("گیف نمونهٔ ۱", upload_to="caption_refs/", blank=True)
+    caption_gif_2 = models.ImageField("گیف نمونهٔ ۲", upload_to="caption_refs/", blank=True)
     logo = models.ImageField("لوگو", upload_to="logos/", blank=True)
     logo_2 = models.ImageField("لوگوی مرجع ۲", upload_to="logos/", blank=True)
     logo_3 = models.ImageField("لوگوی مرجع ۳", upload_to="logos/", blank=True)

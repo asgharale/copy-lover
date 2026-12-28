@@ -27,16 +27,25 @@ def _media_url(value):
 
 def _attachments(post):
     items = []
-    for photo in post.select(".etme_widget_message_photo_wrap"):
-        background = _BACKGROUND.search(photo.get("style", ""))
-        url = _media_url(background[1]) if background else None
+    for node in post.select(".etme_widget_message_photo_wrap, .etme_widget_message_gif_wrap, video"):
+        if node.find_parent(class_="etme_widget_message_reply"):
+            continue
+        if node.name == "video":
+            kind, filename = MediaType.VIDEO, "video.mp4"
+            candidates = [node, *node.select("source")]
+        else:
+            if node.select_one("video"):
+                continue  # the wrapper background is only a poster
+            gif = "etme_widget_message_gif_wrap" in node.get("class", [])
+            kind, filename = (MediaType.ANIMATION, "animation.gif") if gif else (MediaType.PHOTO, "photo.jpg")
+            candidates = [node, *node.select("img")]
+        url = next((url for el in candidates for key in ("src", "data-src")
+                    if (url := _media_url(el.get(key)))), None)
+        if not url and node.name != "video":
+            background = _BACKGROUND.search(node.get("style", ""))
+            url = _media_url(background[1]) if background else None
         if url:
-            items.append({"media_type": MediaType.PHOTO, "file_id": url, "file_name": "photo.jpg"})
-    for video in post.select("video"):
-        source = video.select_one("source[src]")
-        url = _media_url(video.get("src") or (source.get("src") if source else None))
-        if url:
-            items.append({"media_type": MediaType.VIDEO, "file_id": url, "file_name": "video.mp4"})
+            items.append({"media_type": kind, "file_id": url, "file_name": filename})
     return items
 
 
@@ -67,7 +76,9 @@ def parse_preview(html, handle, since=None):
                 br.replace_with("\n")
         text = message_text.get_text().strip() if message_text else ""
         items = _attachments(post)
-        if not items and post.select_one(".message_media_not_supported, .open_in_eitaa"):
+        if (not items and post.select_one(".message_media_not_supported, .open_in_eitaa")) or any(
+            not el.select_one("video") for el in post.select(".etme_widget_message_video_player.not_supported")
+        ):
             text = f"{text}\n\n{BASE}{handle}/{post_id}".strip()
         if not text and not items:
             continue

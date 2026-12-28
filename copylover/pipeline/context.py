@@ -24,6 +24,8 @@ class Context:
     text: str = ""
     removed: list = field(default_factory=list)
     logo_matches: list = field(default_factory=list)
+    caption_references: dict = field(default_factory=dict)
+    has_body: bool = True
     force: bool = False         # admin approved: skip the duplicate check
     fp_failed: bool = False
     _fp: object = None

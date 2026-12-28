@@ -270,6 +270,7 @@ class MessageLogAdmin(OwnerScopedAdmin):
             "ad_similar": "مشابه نمونهٔ تبلیغ",
             "empty_without_links": "بعد از حذف لینک‌ها، متنی برای ارسال باقی نماند",
             "empty_after_strip": "پس از پاک‌سازی، متنی باقی نماند",
+            "logo_only": "همهٔ فایل‌ها با نمونه‌های لوگو مطابق بودند و پیامی برای ارسال باقی نماند",
             "empty": "پیام بدون متن",
             "dup_of_pending": "تکرار پیام در انتظار تأیید",
             "duplicate_pending": "در انتظار بررسی شباهت",

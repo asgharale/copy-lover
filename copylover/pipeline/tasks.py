@@ -120,7 +120,7 @@ def queue_channel_message(channel, msg):
 
 
 def _queue_for_rules(channel, msg, rule_ids):
-    if msg.media_group_id and msg.media_type in (MediaType.PHOTO, MediaType.VIDEO):
+    if msg.media_group_id and not msg.album and msg.media_type in (MediaType.PHOTO, MediaType.VIDEO, MediaType.ANIMATION):
         AlbumItem.objects.get_or_create(channel=channel, group_id=msg.media_group_id,
                                         message_id=msg.message_id, defaults={"data": msg.to_dict()})
         key = f"album:{channel.pk}:{msg.media_group_id}"
@@ -310,7 +310,7 @@ def publish_message(self, log_id: int, msg_data: dict, text: str, fp_id: int | N
         format_for_destination(ctx)
         result = publish(ctx)
     except Skip as e:
-        _set(log, S.SKIPPED, skip_reason=e.reason, error="")
+        _set(log, S.SKIPPED, skip_reason=e.reason, error="", logo_matches=ctx.logo_matches)
         _drop_fp(fp_id)
         return
     except PlatformError as e:

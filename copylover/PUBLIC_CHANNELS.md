@@ -42,6 +42,10 @@ The watcher reads the recent window at `https://eitaa.com/<username>`. It copies
 
 Public sources use the original post ID to avoid duplicate copies. In the source channel's form, use **الگوهای امضا (دستی)** for footers to remove and **کلمات تبلیغاتی** for phrases that should skip the whole post.
 
+For recurring logo attachments, select **همه** in the rule and open **کانال مبدأ · حذف فایل تکراری و ارسال فقط متن** on the source. Upload up to two complete stills and two animated GIFs (8 MiB each, GIFs up to 20 seconds and 240 frames). Each attachment is compared separately. Matching files are omitted, keeping the caption and other files in order. Short MP4 conversions are compared by sampled frames. Larger files pass through this filter. Remove a reference to disable it.
+
+Eitaa public previews may expose only a link for some videos. Copylover can check downloadable files only. The Eitaayar adapter sends consecutive files with a single caption. Destinations supporting media groups receive consecutive photos and videos in groups of up to ten.
+
 Enable **حذف تبلیغات** and **استفاده از هوش مصنوعی** in the copy rule to classify text with a language model. Configure `GEMINI_API_KEY` and `GEMINI_MODEL`, `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`, or `CUSTOM_BASE_URL`, `CUSTOM_API_KEY`, and `CUSTOM_MODEL` in the server's environment. The rule form shows whether a provider is configured. The worker applies the local checks if the provider is unavailable or its daily budget is exhausted.
 
 Upload up to four reference logos in the source's **برندینگ** section. Upload your logo in the destination's **لوگو** field and turn on **درج لوگو روی تصاویر**. For a matching photo, Copylover fills the detected region from surrounding pixels and places the destination logo there. The quality depends on the background. Photos without a match get the logo at the selected position.
