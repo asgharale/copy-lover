@@ -116,6 +116,20 @@ class ChannelAnalysisTests(TestCase):
             with open(path, "rb") as stream:
                 self.assertEqual(matching_filter(ctx, brand, stream.read()), {"slot": 2, "removed_file": "gif"})
 
+    def test_eitaa_video_download_failure_falls_back_to_permalink(self):
+        self.source.source_mode = self.source.SourceMode.EITAA_PUBLIC
+        self.source.save(update_fields=["source_mode"])
+        msg = IncomingMessage("eitaa", "news", "channel", "44", chat_username="news",
+                              text="خبر\n\nhttps://eitaa.com/news/44", media_type=MediaType.VIDEO,
+                              media_file_id="https://eitaa.com/download_missing", source_mode="eitaa_public")
+        client = Mock(caption_limit=1024, text_limit=4096)
+        client.send_text.return_value = SentMessage("fallback-1")
+        with (patch("pipeline.steps.publish.get_client", return_value=client),
+              patch("platforms.eitaa.public_preview.download_media", side_effect=OSError("app-only"))):
+            result = publish(Context(self.rule, msg))
+        self.assertFalse(result.has_media)
+        client.send_text.assert_called_once_with("-1002", msg.text)
+
     def test_eitaa_mixed_public_post_through_sendfile(self):
         from platforms.eitaa.external import EitaaClient
         from platforms.eitaa.public_preview import parse_preview

@@ -92,6 +92,18 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
             else:
                 src_client.download_file_to(file_id, output)
     except Exception:
+        if eitaa_preview and media_type in (MediaType.VIDEO, MediaType.ANIMATION):
+            # Eitaa public pages often expose only an app-only video poster.
+            # Keep the post useful when its binary cannot be downloaded. The
+            # parser normally put the permalink in ctx.text already.
+            if not ctx.text.strip():
+                permalink = f"https://eitaa.com/{ctx.msg.chat_username.lstrip('@')}/{ctx.msg.message_id}"
+                dst_branding = getattr(dst, "branding", None)
+                suffix = rule.suffix.strip() or (dst_branding.signature.strip() if dst_branding else "")
+                ctx.text = "\n\n".join(part for part in (rule.prefix.strip(), permalink, suffix) if part)
+                ctx.has_body = True
+            log.info("Eitaa video unavailable, falling back to permalink for %s", ctx.msg.message_id)
+            return None
         if same_bot and not wants_logo and not explicit and not check_file:
             log.exception("Photo unavailable for logo detection")
             return file_id
