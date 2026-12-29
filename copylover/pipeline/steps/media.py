@@ -7,7 +7,8 @@ from asgiref.sync import async_to_sync
 from PIL import Image, ImageOps
 
 from intelligence.caption_media import MAX_BYTES, matching_filter
-from platforms.base import MediaType
+from platforms.base import MediaType, PlatformError
+from .branding import add_video_link
 from platforms.registry import get_client
 
 log = logging.getLogger(__name__)
@@ -84,7 +85,17 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
         elif eitaa_preview:
             from platforms.eitaa.public_preview import download_media
 
-            data = download_media(file_id, **options)
+            if media_type == MediaType.VIDEO and not file_id:
+                add_video_link(ctx)
+                return None
+            try:
+                data = download_media(file_id, **options)
+            except (PlatformError, OSError):
+                if media_type != MediaType.VIDEO:
+                    raise
+                add_video_link(ctx)
+                log.info("Eitaa video unavailable, falling back to permalink for %s", ctx.msg.message_id)
+                return None
         else:
             src_client = dest_client if same_bot else get_client(src.bot.platform, src.bot.token)
             if output is None:
@@ -92,18 +103,6 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
             else:
                 src_client.download_file_to(file_id, output)
     except Exception:
-        if eitaa_preview and media_type in (MediaType.VIDEO, MediaType.ANIMATION):
-            # Eitaa public pages often expose only an app-only video poster.
-            # Keep the post useful when its binary cannot be downloaded. The
-            # parser normally put the permalink in ctx.text already.
-            if not ctx.text.strip():
-                permalink = f"https://eitaa.com/{ctx.msg.chat_username.lstrip('@')}/{ctx.msg.message_id}"
-                dst_branding = getattr(dst, "branding", None)
-                suffix = rule.suffix.strip() or (dst_branding.signature.strip() if dst_branding else "")
-                ctx.text = "\n\n".join(part for part in (rule.prefix.strip(), permalink, suffix) if part)
-                ctx.has_body = True
-            log.info("Eitaa video unavailable, falling back to permalink for %s", ctx.msg.message_id)
-            return None
         if same_bot and not wants_logo and not explicit and not check_file:
             log.exception("Photo unavailable for logo detection")
             return file_id

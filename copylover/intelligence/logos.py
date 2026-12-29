@@ -11,6 +11,19 @@ MIN_LOGO_SIZE = 18
 MATCH_THRESHOLD = 0.88
 
 
+def _trim_banner(logo):
+    """Ignore large white margins around opaque banners exported on a square canvas."""
+    if logo.getchannel("A").getextrema() != (255, 255):
+        return logo
+    bounds = logo.convert("L").point(lambda v: 255 if v < 225 else 0).getbbox()
+    if bounds:
+        left, top, right, bottom = bounds
+        if (top >= logo.height * 0.15 and bottom <= logo.height * 0.85
+                and right - left >= 3 * (bottom - top) and right - left >= logo.width * 0.8):
+            return logo.crop(bounds)
+    return logo
+
+
 def _match(photo, reference):
     alpha = reference.getchannel("A")
     bounds = alpha.point(lambda value: 255 if value >= 128 else 0).getbbox()
@@ -24,7 +37,9 @@ def _match(photo, reference):
     if min_scale > max_scale:
         return None
 
-    scale_count = max(1, int(np.ceil(np.log(max_scale / min_scale) / np.log(1.12))) + 1)
+    # A small scale error can shift the lettering at either end of a long banner.
+    step = 1.03 if width >= 3 * height else 1.12
+    scale_count = max(1, int(np.ceil(np.log(max_scale / min_scale) / np.log(step))) + 1)
     scales = np.geomspace(min_scale, max_scale, scale_count)
     if min_scale <= 1 <= max_scale:
         scales = [1, *scales]
@@ -72,6 +87,7 @@ def find_logos(photo_bytes, references):
         try:
             with reference.storage.open(reference.name, "rb") as file, Image.open(file) as image:
                 logo = ImageOps.exif_transpose(image).convert("RGBA")
+            logo = _trim_banner(logo)
             logo.thumbnail((PHOTO_LIMIT, PHOTO_LIMIT), Image.Resampling.LANCZOS)
             match = _match(photo, logo)
         except (OSError, ValueError, Image.DecompressionBombError, cv2.error):

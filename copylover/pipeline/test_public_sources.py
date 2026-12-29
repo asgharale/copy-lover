@@ -257,7 +257,7 @@ class PublicSourceTests(TestCase):
             analyze_message(rule.pk, queued)
             publish.assert_not_called()
 
-    def test_eitaa_preview_preserves_public_photos_and_links_to_app_only_media(self):
+    def test_eitaa_preview_distinguishes_stickers_and_unavailable_videos(self):
         html = """
         <section class="etme_channel_history">
           <div class="etme_widget_message" data-post="news/41">
@@ -271,6 +271,11 @@ class PublicSourceTests(TestCase):
           </div>
           <div class="etme_widget_message" data-post="news/43">
             <a class="etme_widget_message_date"><time datetime="2026-12-18T10:02:00+00:00"></time></a>
+            <a class="etme_widget_message_video_player not_supported open_in_eitaa"></a>
+          </div>
+          <div class="etme_widget_message" data-post="news/44">
+            <a class="etme_widget_message_date"><time datetime="2026-12-18T10:03:00+00:00"></time></a>
+            <a class="etme_widget_message_sticker_wrap open_in_eitaa"></a>
             <div class="message_media_not_supported"></div>
           </div>
         </section>"""
@@ -280,4 +285,7 @@ class PublicSourceTests(TestCase):
         photo, app_only = [message for _, message in posts]
         self.assertEqual(photo.text, "Photo\nCaption")
         self.assertEqual(photo.media_file_id, "https://eitaa.com/download_abc?token=test")
-        self.assertEqual(app_only.text, "https://eitaa.com/news/43")
+        self.assertEqual(app_only.message_id, "43")
+        self.assertEqual(app_only.media_type, MediaType.VIDEO)
+        self.assertIsNone(app_only.media_file_id)
+        self.assertEqual(app_only.text, "")

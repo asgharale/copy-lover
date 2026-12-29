@@ -59,7 +59,7 @@ def _batches(items, can_album):
         yield batch
 
 
-def _publish_album_files(ctx, client, chat, text, stack) -> Published:
+def _publish_album_files(ctx, client, chat, stack) -> Published:
     items = []
     for index, it in enumerate(ctx.msg.album, start=1):
         mt = MediaType(it["media_type"])
@@ -68,6 +68,7 @@ def _publish_album_files(ctx, client, chat, text, stack) -> Published:
             items.append(MediaItem(mt, file, it.get("file_name")))
     if not items:
         return _caption_only(ctx, client, chat)
+    text = ctx.text
     inline = len(text) <= client.caption_limit
     caption = text if inline else ""
     first_id = ""
@@ -102,7 +103,7 @@ def publish(ctx) -> Published:
     text_only = ctx.rule.mode == CopyRule.Mode.CLEAN_TEXT
     if msg.album and not text_only:
         with ExitStack() as stack:
-            return _publish_album_files(ctx, client, chat, text, stack)
+            return _publish_album_files(ctx, client, chat, stack)
 
     if text_only or msg.media_type == MediaType.NONE:
         return _send_text(client, chat, text)

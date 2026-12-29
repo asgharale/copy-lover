@@ -2,3 +2,5 @@
 celery>=5.5,<5.6
 kombu>=5.5,<5.6
 redis>=5,<5.3
+# Native x86 host lacks the x86-64-v2 baseline of newer NumPy wheels.
+numpy==2.3.5

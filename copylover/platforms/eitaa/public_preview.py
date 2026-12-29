@@ -27,10 +27,13 @@ def _media_url(value):
 
 def _attachments(post):
     items = []
-    for node in post.select(".etme_widget_message_photo_wrap, .etme_widget_message_gif_wrap, video"):
+    for node in post.select(".etme_widget_message_photo_wrap, .etme_widget_message_gif_wrap, "
+                            ".etme_widget_message_sticker_wrap, .etme_widget_message_video_player, video"):
         if node.find_parent(class_="etme_widget_message_reply"):
             continue
-        if node.name == "video":
+        if node.name == "video" or "etme_widget_message_video_player" in node.get("class", []):
+            if node.name != "video" and node.select_one("video"):
+                continue
             kind, filename = MediaType.VIDEO, "video.mp4"
             candidates = [node, *node.select("source")]
         else:
@@ -41,10 +44,12 @@ def _attachments(post):
             candidates = [node, *node.select("img")]
         url = next((url for el in candidates for key in ("src", "data-src")
                     if (url := _media_url(el.get(key)))), None)
-        if not url and node.name != "video":
+        if not url and kind != MediaType.VIDEO:
             background = _BACKGROUND.search(node.get("style", ""))
             url = _media_url(background[1]) if background else None
-        if url:
+        # A missing video URL still identifies a video. Keep the permalink out
+        # of the source caption so signature removal cannot consume it.
+        if url or kind == MediaType.VIDEO:
             items.append({"media_type": kind, "file_id": url, "file_name": filename})
     return items
 
@@ -76,10 +81,7 @@ def parse_preview(html, handle, since=None):
                 br.replace_with("\n")
         text = message_text.get_text().strip() if message_text else ""
         items = _attachments(post)
-        if (not items and post.select_one(".message_media_not_supported, .open_in_eitaa")) or any(
-            not el.select_one("video") for el in post.select(".etme_widget_message_video_player.not_supported")
-        ):
-            text = f"{text}\n\n{BASE}{handle}/{post_id}".strip()
+        # Generic app-only placeholders (including stickers) are not videos.
         if not text and not items:
             continue
         first = items[0] if items else {}

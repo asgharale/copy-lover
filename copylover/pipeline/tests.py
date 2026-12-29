@@ -121,6 +121,17 @@ class ChannelAnalysisTests(TestCase):
                 publish(Context(self.rule, msg, has_body=False))
             api.send_media.assert_not_called()
 
+    def test_video_survives_unavailable_opencv(self):
+        import sys
+        Branding.objects.create(channel=self.source, caption_gif_1=ContentFile(self.animation(), "logo.gif"))
+        msg = IncomingMessage("eitaa", "news", "channel", "45", source_mode="eitaa_public")
+        ctx = Context(self.rule, msg)
+        data = b"0000ftypisom"
+        with (patch.dict(sys.modules, {"cv2": None}),
+              patch("platforms.eitaa.public_preview.download_media", return_value=data),
+              self.assertLogs("intelligence.caption_media", level="ERROR")):
+            self.assertEqual(prepare_item(ctx, Mock(), MediaType.VIDEO, "video"), data)
+
     def test_animation_checks_later_frames_and_transcoded_mp4(self):
         import tempfile
         import cv2
@@ -168,7 +179,7 @@ class ChannelAnalysisTests(TestCase):
           <div class="etme_widget_message_video_player not_supported"></div>
         </div></div>"""
         _, [(_, msg)] = parse_preview(html, "news")
-        self.assertEqual(msg.text, "خبر\n\nhttps://eitaa.com/news/13")
+        self.assertEqual(msg.text, "خبر")
         Branding.objects.create(channel=self.source, caption_gif_1=ContentFile(self.animation(), "logo.gif"))
         uploads = []
 
@@ -183,7 +194,27 @@ class ChannelAnalysisTests(TestCase):
               patch("platforms.eitaa.public_preview.download_media", side_effect=download),
               patch("platforms.eitaa.external._http.post", side_effect=post)):
             publish(Context(self.rule, msg))
-        self.assertEqual(uploads, [("sendFile", msg.text, b"aa"), ("sendFile", "", b"cc")])
+        self.assertEqual(uploads, [("sendFile", "خبر\n\nhttps://eitaa.com/news/13", b"aa"), ("sendFile", "", b"cc")])
+
+    def test_eitaa_video_link_survives_signature_cleanup_and_download_error(self):
+        from .runner import format_for_destination
+        from routing.models import SignaturePattern
+        SignaturePattern.objects.create(source=self.source, pattern="امضای قدیمی")
+        self.rule.replace_signature = True
+        self.rule.prefix, self.rule.suffix = "بالا", "پایین"
+        for file_id in (None, "https://eitaa.com/download_abc"):
+            msg = IncomingMessage("eitaa", "news", "channel", "152071", text="خبر\nامضای قدیمی",
+                                  media_type=MediaType.VIDEO, media_file_id=file_id, source_mode="eitaa_public")
+            ctx = Context(self.rule, msg)
+            analyze_text(ctx)
+            format_for_destination(ctx)
+            api = Mock(text_limit=4096)
+            with (patch("pipeline.steps.publish.get_client", return_value=api),
+                  patch("platforms.eitaa.public_preview.download_media", side_effect=OSError()) as download):
+                publish(ctx)
+            self.assertEqual(download.call_count, int(bool(file_id)))
+            api.send_text.assert_called_once_with("-1002", "بالا\n\nخبر\n\nhttps://eitaa.com/news/152071\n\nپایین")
+            api.send_media.assert_not_called()
 
     def test_customer_daily_stats_link_to_scoped_message_log(self):
         user = self.source.owner
@@ -457,6 +488,21 @@ class ChannelAnalysisTests(TestCase):
             ads.run(ctx)
             post.assert_not_called()
             fingerprint.assert_not_called()
+
+    def test_white_padded_banner_matches_artwork_not_a_horizontal_stripe(self):
+        from intelligence.logos import find_logos
+        banner = Image.new("RGB", (160, 40), "black")
+        draw = ImageDraw.Draw(banner)
+        draw.ellipse((4, 4, 36, 36), fill="yellow")
+        draw.text((50, 12), "NEWS", fill="white")
+        canvas = Image.new("RGB", (160, 160), "white")
+        canvas.paste(banner, (0, 60))
+        brand = Branding.objects.create(channel=self.source, logo=ContentFile(png(canvas), "ref.png"))
+        photo = Image.new("RGB", (480, 320), "lightgray")
+        ImageDraw.Draw(photo).rectangle((0, 40, 480, 60), fill="black")
+        self.assertEqual(find_logos(png(photo), brand.logo_references()), [])
+        photo.paste(banner, (185, 140))
+        self.assertEqual(find_logos(png(photo), brand.logo_references())[0]["box"], [185, 140, 160, 40])
 
     def test_replaces_detected_source_logo_in_public_photo(self):
         logo = Image.new("RGB", (72, 48), "#252525")

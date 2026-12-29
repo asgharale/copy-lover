@@ -126,7 +126,11 @@ def matching_filter(ctx, branding, data):
         return None
     try:
         if video:
-            import cv2
+            try:
+                import cv2
+            except (ImportError, RuntimeError):
+                log.exception("MP4 logo comparison unavailable, preserving the video")
+                return None
             try:
                 incoming = _video(data)
             except cv2.error:
