@@ -299,6 +299,10 @@ def publish_message(self, log_id: int, msg_data: dict, text: str, fp_id: int | N
         _set(log, S.SKIPPED, skip_reason="inactive_rule_or_bot")
         _drop_fp(fp_id)
         return
+    if not log.rule.destination.destination_is_open():
+        _set(log, S.SKIPPED, skip_reason="destination_paused")
+        _drop_fp(fp_id)
+        return
     msg = IncomingMessage.from_dict(msg_data)
     if not current_source(log.rule, msg):
         _set(log, S.SKIPPED, skip_reason="source_mode_changed")
@@ -341,6 +345,8 @@ def publish_message(self, log_id: int, msg_data: dict, text: str, fp_id: int | N
 def edit_message(rule_id: int, msg_data: dict) -> None:
     rule = CopyRule.objects.select_related(*RULE_RELATED).filter(pk=rule_id).first()
     if rule is None or not rule.is_active or not rule.sync_edits:
+        return
+    if not rule.destination.destination_is_open():
         return
     msg = IncomingMessage.from_dict(msg_data)
     log = MessageLog.objects.filter(rule=rule, source_message_id=msg.message_id, status=S.COPIED).first()

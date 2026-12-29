@@ -42,6 +42,31 @@ def png(image):
     },
 )
 class ChannelAnalysisTests(TestCase):
+    def test_destination_activity_and_cross_midnight_quiet_hours(self):
+        from datetime import time
+        from django.utils.timezone import make_aware
+        from datetime import datetime
+
+        self.destination.delivery_enabled = False
+        self.assertFalse(self.destination.destination_is_open())
+        self.destination.delivery_enabled = True
+        self.destination.quiet_start = time(23)
+        self.destination.quiet_end = time(7)
+        self.assertFalse(self.destination.destination_is_open(make_aware(datetime(2026, 1, 1, 23, 30))))
+        self.assertFalse(self.destination.destination_is_open(make_aware(datetime(2026, 1, 2, 6, 59))))
+        self.assertTrue(self.destination.destination_is_open(make_aware(datetime(2026, 1, 2, 12))))
+
+    def test_locked_destination_skips_without_sending(self):
+        self.destination.delivery_enabled = False
+        self.destination.save(update_fields=["delivery_enabled"])
+        msg = IncomingMessage("telegram", "-1001", "channel", "destination-paused", text="متن")
+        log = MessageLog.objects.create(rule=self.rule, source_message_id=msg.message_id,
+                                        status=MessageLog.Status.PENDING)
+        with patch("pipeline.tasks.publish_message.delay"):
+            publish_message(log.pk, msg.to_dict(), msg.text)
+        log.refresh_from_db()
+        self.assertEqual(log.status, MessageLog.Status.SKIPPED)
+        self.assertEqual(log.skip_reason, "destination_paused")
     @staticmethod
     def animation(end="blue"):
         buf = BytesIO()

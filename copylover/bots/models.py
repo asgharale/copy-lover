@@ -85,6 +85,18 @@ class Channel(TimeStampedModel):
         help_text="برای روش‌های دریافت عمومی، نام کاربری عمومی کانال را وارد کنید.",
     )
     watch_started_at = models.DateTimeField("شروع پایش عمومی", null=True, blank=True, editable=False)
+    delivery_enabled = models.BooleanField(
+        "ارسال به این مقصد فعال است", default=True,
+        help_text="با خاموش کردن، مبدأها پایش می‌شوند اما پیام تازه‌ای به این مقصد فرستاده نمی‌شود.",
+    )
+    quiet_start = models.TimeField(
+        "شروع سکوت شبانه", null=True, blank=True,
+        help_text="از این ساعت تا پایان سکوت ارسال متوقف می‌شود. ساعت تهران است.",
+    )
+    quiet_end = models.TimeField(
+        "پایان سکوت شبانه", null=True, blank=True,
+        help_text="ساعت بیدار شدن مقصد. برای سکوت شبانه، این ساعت معمولاً صبح است.",
+    )
 
     topic = models.CharField("موضوع کانال", max_length=200, blank=True,
                             help_text="مثلاً «اخبار ورزشی»؛ به تشخیص تبلیغ کمک می‌کند")
@@ -97,8 +109,20 @@ class Channel(TimeStampedModel):
     def __str__(self):
         return f"{self.title} ({self.bot.get_platform_display()})"
 
+    def destination_is_open(self, at=None):
+        if not self.delivery_enabled:
+            return False
+        if self.quiet_start is None or self.quiet_end is None or self.quiet_start == self.quiet_end:
+            return True
+        current = timezone.localtime(at or timezone.now()).time()
+        if self.quiet_start < self.quiet_end:
+            return not (self.quiet_start <= current < self.quiet_end)
+        return not (current >= self.quiet_start or current < self.quiet_end)
+
     def clean(self):
         super().clean()
+        if (self.quiet_start is None) != (self.quiet_end is None):
+            raise ValidationError({"quiet_end": "شروع و پایان سکوت شبانه را هر دو وارد کنید یا هر دو خالی بگذارید."})
         self.external_id = normalize_external_id(self.external_id)
         if self.source_mode == self.SourceMode.BOT or not self.bot_id:
             return

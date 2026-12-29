@@ -245,6 +245,8 @@ class ChannelAdmin(OwnerScopedAdmin):
     readonly_fields = ("watch_started_at",)
     fieldsets = (
         (None, {"fields": ("title", "bot", "external_id", "source_mode", "watch_public", "watch_started_at")}),
+        ("فعالیت مقصد", {"description": "این بخش فقط برای کانال مقصد است. خاموش کردن ارسال، پایش مبدأ را متوقف نمی‌کند. ساعت‌ها بر اساس وقت تهران هستند و بازهٔ شبانه می‌تواند از نیمه‌شب عبور کند.",
+                           "fields": ("delivery_enabled", "quiet_start", "quiet_end")}),
         ("جزئیات کانال", {"fields": ("topic", "username"), "classes": ("collapse",)}),
     )
     actions = ["sync_from_platform", "start_watching", "stop_watching"]
