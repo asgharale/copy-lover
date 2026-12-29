@@ -38,6 +38,13 @@ class EitaaClient(PlatformClient):
             raise NotSupportedError("Eitaa needs raw file bytes")
         if not filename:
             filename = {"photo": "photo.jpg", "video": "video.mp4", "animation": "animation.gif"}.get(media_type, "file")
+        # Eitaayar classifies sendFile uploads from the multipart filename and
+        # content type.  TemporaryFile objects may be left at EOF after logo
+        # inspection, so always rewind before handing the stream to httpx.
+        if hasattr(file, "seek"):
+            file.seek(0)
+        content_type = {"photo": "image/jpeg", "video": "video/mp4",
+                        "animation": "image/gif"}.get(media_type, "application/octet-stream")
         res = self._call("sendFile", {"chat_id": str(chat_id), "caption": caption},
-                         files={"file": (filename, file)})
+                         files={"file": (filename, file, content_type)})
         return SentMessage(str(res.get("message_id", "")))
