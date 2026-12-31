@@ -1,0 +1,1 @@
+"""Public Rubika channel reader."""

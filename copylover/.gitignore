@@ -1,5 +1,7 @@
 .env
 *.session
+*.rp
+*.rp-*
 *.session-journal
 __pycache__/
 *.py[cod]

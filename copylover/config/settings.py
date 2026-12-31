@@ -238,6 +238,7 @@ TELEGRAM_READER_API_HASH = os.environ.get("TELEGRAM_READER_API_HASH", "")
 TELEGRAM_READER_SESSION_FILE = Path(os.environ.get(
     "TELEGRAM_READER_SESSION_FILE", BASE_DIR / ".telegram-reader.session"))
 EITAA_READER_SESSION_FILE = os.environ.get("EITAA_READER_SESSION_FILE", "")
+RUBIKA_READER_SESSION_FILE = os.environ.get("RUBIKA_READER_SESSION_FILE", "")
 EITAA_READER_SOURCES = {s.strip().lower() for s in os.environ.get("EITAA_READER_SOURCES", "").split(",") if s.strip()}
 ALBUM_WAIT_SECONDS = 4
 

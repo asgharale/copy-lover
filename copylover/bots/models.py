@@ -64,13 +64,16 @@ class Channel(TimeStampedModel):
         BALE_FORWARD = "bale_forward", "ارسال پیام بازنشرشده به ربات بله"
         BALE_PUBLIC = "bale_public", "پیش‌نمایش عمومی بله"
         EITAA_PUBLIC = "eitaa_public", "پیش‌نمایش عمومی ایتا"
+        RUBIKA_ACCOUNT = "rubika_account", "خواندن کانال عمومی روبیکا با حساب کاربری"
 
-    AUTOMATIC_SOURCES = (SourceMode.TELEGRAM_ACCOUNT, SourceMode.BALE_PUBLIC, SourceMode.EITAA_PUBLIC)
+    AUTOMATIC_SOURCES = (SourceMode.TELEGRAM_ACCOUNT, SourceMode.BALE_PUBLIC, SourceMode.EITAA_PUBLIC,
+                         SourceMode.RUBIKA_ACCOUNT)
     SOURCE_PLATFORMS = {
         SourceMode.TELEGRAM_ACCOUNT: Platform.TELEGRAM,
         SourceMode.BALE_FORWARD: Platform.BALE,
         SourceMode.BALE_PUBLIC: Platform.BALE,
         SourceMode.EITAA_PUBLIC: Platform.EITAA,
+        SourceMode.RUBIKA_ACCOUNT: Platform.EITAA,  # publishing bot
     }
 
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="مالک", on_delete=models.CASCADE,
@@ -108,7 +111,8 @@ class Channel(TimeStampedModel):
         verbose_name_plural = "کانال‌ها"
 
     def __str__(self):
-        return f"{self.title} ({self.bot.get_platform_display()})"
+        platform = "روبیکا" if self.source_mode == self.SourceMode.RUBIKA_ACCOUNT else self.bot.get_platform_display()
+        return f"{self.title} ({platform})"
 
     def destination_is_open(self, at=None):
         if not self.delivery_enabled:

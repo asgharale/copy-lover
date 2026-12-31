@@ -114,6 +114,12 @@ def publish(ctx) -> Published:
     if text_only or msg.media_type == MediaType.NONE:
         return _send_text(client, chat, text)
 
+    if msg.source_mode == "rubika_account":
+        from platforms.rubika.account import download_media
+        with TemporaryFile() as stream:
+            download_media(ctx.rule.source.external_id, msg.chat_id, msg.media_file_id, msg.media_type, stream)
+            return _publish_single(ctx, client, chat, stream)
+
     if (msg.source_mode == "eitaa_public" and not msg.media_file_id
             and msg.media_type in (MediaType.VIDEO, MediaType.UNSUPPORTED)):
         from platforms.eitaa import account

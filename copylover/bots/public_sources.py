@@ -10,11 +10,14 @@ from platforms.eitaa.public_preview import read_preview as read_eitaa
 from .models import normalize_external_id
 
 
-PREVIEWS = {"eitaa_public": ("ایتا", "eitaa.com"), "bale_public": ("بله", "ble.ir")}
-RUBIKA_WARNING = "این کانال روبیکاست. پایش خودکار روبیکا فعلاً پشتیبانی نمی‌شود. برای ایتا، پیوند عمومی کانال ایتا را وارد کنید."
+PREVIEWS = {"eitaa_public": ("ایتا", "eitaa.com"), "bale_public": ("بله", "ble.ir"),
+            "rubika_account": ("روبیکا", "rubika.ir")}
+RUBIKA_WARNING = "برای کانال روبیکا، روش «خواندن کانال عمومی روبیکا با حساب کاربری» را انتخاب کنید."
 
 
 def preview_error(mode, error):
+    if mode == "rubika_account":
+        return str(error)[:250]
     name = PREVIEWS[mode][0]
     if error.code in (400, 403, 404):
         return f"کانال عمومی در {name} قابل خواندن نیست. شناسه و پیام‌رسان را بررسی کنید. کانال روبیکا با ربات {name} قابل دریافت نیست."
@@ -31,7 +34,7 @@ def validate_preview(mode, value):
         except ValueError:
             raise ValidationError("پیوند کانال معتبر نیست.") from None
         domain = url.netloc.lower().removeprefix("www.")
-        if domain in ("rubika.ir", "web.rubika.ir"):
+        if domain in ("rubika.ir", "web.rubika.ir") and mode != "rubika_account":
             raise ValidationError(RUBIKA_WARNING)
         if url.scheme not in ("http", "https") or domain != host:
             raise ValidationError(f"پیوند کانال {name} را از {host} وارد کنید.")
@@ -45,6 +48,10 @@ def validate_preview(mode, value):
         raise ValidationError("نام کاربری عمومی کانال را مانند @example وارد کنید.")
     reader = read_eitaa if mode == "eitaa_public" else read_bale
     try:
+        if mode == "rubika_account":
+            from platforms.rubika.account import read_preview
+            read_preview(None, handle)
+            return handle
         with httpx.Client(timeout=4, trust_env=False) as client:
             reader(client, handle)
     except PlatformError as exc:

@@ -54,6 +54,7 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
     account_source = ctx.msg.source_mode == src.SourceMode.TELEGRAM_ACCOUNT
     bale_preview = ctx.msg.source_mode == src.SourceMode.BALE_PUBLIC
     eitaa_preview = ctx.msg.source_mode == src.SourceMode.EITAA_PUBLIC
+    rubika = ctx.msg.source_mode == src.SourceMode.RUBIKA_ACCOUNT
     is_photo = media_type == MediaType.PHOTO
     action = rule.logo_action
     explicit = is_photo and action in (rule.LogoAction.REMOVE, rule.LogoAction.REPLACE)
@@ -69,7 +70,7 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
         else source_branding.PHOTO_FILTERS + source_branding.GIF_FILTERS))
     if explicit and not references:
         raise ValueError("Missing source logo references")
-    same_bot = not (account_source or bale_preview or eitaa_preview) and src.bot_id == dst.bot_id
+    same_bot = not (account_source or bale_preview or eitaa_preview or rubika) and src.bot_id == dst.bot_id
     if same_bot and not (wants_logo or references or check_file):
         return file_id
     output = stack.enter_context(TemporaryFile()) if stack is not None else reader_file
@@ -81,6 +82,10 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
             from platforms.telegram.account import download_media
 
             data = async_to_sync(download_media)(src.external_id, ctx.msg.chat_id, file_id, **options)
+        elif rubika:
+            from platforms.rubika.account import download_media
+
+            data = download_media(src.external_id, ctx.msg.chat_id, file_id, media_type, **options)
         elif bale_preview:
             from platforms.bale.public_preview import download_media
 

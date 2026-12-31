@@ -50,6 +50,17 @@ Enable **حذف تبلیغات** and **استفاده از هوش مصنوعی**
 
 Upload up to four reference logos in the source's **برندینگ** section. Upload your logo in the destination's **لوگو** field and turn on **درج لوگو روی تصاویر**. For a matching photo, Copylover fills the detected region from surrounding pixels and places the destination logo there. The quality depends on the background. Photos without a match get the logo at the selected position.
 
+## Rubika public channels to Eitaa
+
+The existing public watcher polls Rubika using a dedicated normal account through the unofficial RubPy client. The selected Eitaa bot publishes to the destination. Only public channels with readable posts and no detected sharing restriction are supported. The reader checks a recent window of up to 50 posts per poll. It never joins channels automatically.
+
+Install `requirements-rubika.txt` in the Copylover virtual environment. Set `RUBIKA_READER_SESSION_FILE=/opt/copylover/state/rubika/reader.rp` outside the repository in a private directory accessible to the service user. Run the commands as that user in the Django directory. Enter the phone, code and optional password privately in the terminal. The session grants access to your account. Never share it.
+
+1. Run `python manage.py rubika_reader --login` once.
+2. Select **خواندن کانال عمومی روبیکا با حساب کاربری** for a source, keep its Eitaa publishing bot and configure the copy rule. Leave watching off until ready.
+3. Run `python manage.py rubika_reader --check 12` using the source ID from the edit URL. This verifies the channel without sending posts. Confirm the displayed destination.
+4. Run `python manage.py rubika_reader --enable 12` to watch new posts only. Repeating the command keeps the original start time. Stop via the channel page. The regular `watch_public_channels` process handles polling.
+
 ## Optional Eitaa account reader
 
 The public watcher still discovers new posts. When the preview identifies a single app-only video or unsupported attachment, the publishing worker can look up that exact post with a dedicated account. The worker downloads up to 50 MiB into a temporary file. The destination bot uploads MP4, WebP, PNG, WebM or TGS files via Eitaayar. Sticker files may appear as images or documents. There is no native forward or account-based posting. Media missing from the preview entirely, individual missing album items and protected content are outside this reader's scope.
