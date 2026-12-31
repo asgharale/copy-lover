@@ -54,7 +54,7 @@ Upload up to four reference logos in the source's **برندینگ** section. Up
 
 The public watcher still discovers new posts. When the preview identifies a single app-only video or unsupported attachment, the publishing worker can look up that exact post with a dedicated account. The worker downloads up to 50 MiB into a temporary file. The destination bot uploads MP4, WebP, PNG, WebM or TGS files via Eitaayar. Sticker files may appear as images or documents. There is no native forward or account-based posting. Media missing from the preview entirely, individual missing album items and protected content are outside this reader's scope.
 
-1. Use a dedicated account you control. Join the permitted public source channels. Review the [unofficial client](https://github.com/MokhtariF1/eitaa-cli/tree/685a71e12d78cf58cb18074e08aad4c8e06981a0) before signing in. The session can access the account and must stay private.
+1. Use a dedicated account you control. Membership is optional when Eitaa allows public access. Review the [unofficial client](https://github.com/MokhtariF1/eitaa-cli/tree/685a71e12d78cf58cb18074e08aad4c8e06981a0) before signing in. The session can access the account and must stay private.
 2. In the worker's virtual environment install `python -m pip install -r requirements-eitaa.txt`. From the Django directory configure the following in the worker and management command environment. The ID is the source channel's Django primary key, visible in its edit URL. Both ID and handle must match. Use commas for additional sources.
 
    ```dotenv

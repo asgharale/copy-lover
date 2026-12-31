@@ -62,8 +62,15 @@ class EitaaReaderTests(SimpleTestCase):
             await account.download(self.source, "152195", BytesIO())
         client.assert_not_called()
 
-    async def test_restricted_unjoined_wrong_or_oversized_media_never_downloaded(self):
-        for target, change in [(self.chat, {"left": True}), (self.chat, {"noforwards": True}),
+    async def test_public_post_access_does_not_require_membership(self):
+        self.chat["left"] = True
+        output = BytesIO()
+        await account._download(self.reader, "news", 152195, output)
+        self.assertEqual(output.read(), self.data)
+
+    async def test_restricted_wrong_or_oversized_media_never_downloaded(self):
+        for target, change in [(self.chat, {"kicked": True}), (self.chat, {"noforwards": True}),
+                               (self.chat, {"restricted": True}), (self.chat, {"username": None}),
                                (self.post, {"noforwards": True}), (self.post, {"peer_id": {"channel_id": 46}}),
                                (self.doc, {"size": account.LIMIT + 1})]:
             with patch.dict(target, change), self.assertRaises(PlatformError):

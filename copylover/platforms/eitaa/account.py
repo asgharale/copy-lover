@@ -61,9 +61,12 @@ async def _download(client, handle, post_id, output):
     resolved = await client.search.resolve_username(handle)
     channel_id = resolved.get("peer", {}).get("channel_id")
     chat = next((c for c in resolved.get("chats", []) if c.get("id") == channel_id), None)
-    if (not channel_id or not chat or not chat.get("broadcast") or chat.get("left") or chat.get("noforwards")
-            or chat.get("restricted") or chat.get("username", "").lower() != handle):
-        raise PlatformError("Join the public channel and check its sharing permissions.", code=403)
+    # Eitaa can serve a public post even when the reader isn't a subscriber (left=True).
+    if (not channel_id or not chat or not chat.get("broadcast") or not chat.get("access_hash")
+            or (chat.get("username") or "").lower() != handle):
+        raise PlatformError("Could not verify the public Eitaa channel and username.", code=403)
+    if chat.get("kicked") or chat.get("noforwards") or chat.get("restricted") or chat.get("restriction_reason"):
+        raise PlatformError("Eitaa channel access or sharing is restricted.", code=403)
     peer = {"_": "inputPeerChannel", "channel_id": channel_id, "access_hash": chat["access_hash"]}
     post = await client.messages.get_by_id(peer, post_id)
     if (not post or post.get("id") != post_id or post.get("peer_id", {}).get("channel_id") != channel_id
