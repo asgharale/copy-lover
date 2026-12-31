@@ -1,5 +1,8 @@
 from contextlib import ExitStack
 from dataclasses import dataclass
+from tempfile import TemporaryFile
+
+from asgiref.sync import async_to_sync
 
 from platforms.base import MediaItem, MediaType, PlatformError
 from ..context import Skip
@@ -111,7 +114,21 @@ def publish(ctx) -> Published:
     if text_only or msg.media_type == MediaType.NONE:
         return _send_text(client, chat, text)
 
-    file = prepare_item(ctx, client, msg.media_type, msg.media_file_id)
+    if (msg.source_mode == "eitaa_public" and not msg.media_file_id
+            and msg.media_type in (MediaType.VIDEO, MediaType.UNSUPPORTED)):
+        from platforms.eitaa import account
+        if not account.enabled(ctx.rule.source):
+            raise Skip("eitaa_media_unavailable")
+        with TemporaryFile() as stream:
+            msg.media_type, msg.media_file_name = async_to_sync(account.download)(
+                ctx.rule.source, msg.message_id, stream)
+            return _publish_single(ctx, client, chat, stream)
+    return _publish_single(ctx, client, chat)
+
+
+def _publish_single(ctx, client, chat, reader_file=None):
+    msg, text = ctx.msg, ctx.text
+    file = prepare_item(ctx, client, msg.media_type, msg.media_file_id, reader_file=reader_file)
     if file is None:
         return _caption_only(ctx, client, chat)
     if len(text) <= client.caption_limit:

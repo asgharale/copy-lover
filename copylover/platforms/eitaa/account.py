@@ -1,0 +1,113 @@
+"""Optional, read-only media recovery for specific public Eitaa sources."""
+import asyncio
+import os
+import re
+from getpass import getpass
+from pathlib import Path
+
+from django.conf import settings
+
+from platforms.base import MediaType, PlatformError
+
+LIMIT = 50 * 1024 * 1024
+
+
+def enabled(source):
+    return bool(settings.EITAA_READER_SESSION_FILE and source.source_mode == "eitaa_public"
+                and f"{source.pk}:{source.external_id.lower()}" in settings.EITAA_READER_SOURCES)
+
+
+async def _client(login=False):
+    try:
+        from eitaa_cli import EitaaClient
+        from eitaa_cli.config import EitaaSettings
+    except ImportError:
+        raise PlatformError("Install requirements-eitaa.txt first.", code=400) from None
+    path = Path(settings.EITAA_READER_SESSION_FILE)
+    if not path.is_absolute() or path.resolve().is_relative_to(settings.BASE_DIR.parent) or path.is_symlink():
+        raise PlatformError("Set an absolute EITAA_READER_SESSION_FILE outside the project.", code=400)
+    if login:
+        if path.exists():
+            raise PlatformError("Reader session already exists.", code=400)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    elif not path.is_file() or (os.name == "posix" and path.stat().st_mode & 0o077):
+        raise PlatformError("Missing or insecure Eitaa session. Use --login and file mode 600.", code=400)
+    return await EitaaClient.create(EitaaSettings(session_file=path, timeout=10, endpoint=None),
+                                    require_auth=not login)
+
+
+async def login():
+    async with await _client(login=True) as client:
+        phone = getpass("Eitaa phone (+98...): ").strip()
+        challenge = await client.auth.request_code(phone)
+        result = await client.auth.sign_in(phone, challenge.phone_code_hash, getpass("Eitaa code: ").strip())
+        if result.get("_") != "auth.authorization" or not client.profile.token:
+            raise PlatformError("Existing Eitaa account sign-in failed.", code=401)
+
+
+def _file_type(doc):
+    mime = doc.get("mime_type")
+    sticker = any(a.get("_") == "documentAttributeSticker" for a in doc.get("attributes", []))
+    if sticker and mime in ("image/webp", "image/png"):
+        return MediaType.PHOTO, "sticker." + mime.split("/")[1]
+    if sticker and mime in ("application/x-tgsticker", "video/webm"):
+        return MediaType.DOCUMENT, "sticker.webm" if mime == "video/webm" else "sticker.tgs"
+    if mime == "video/mp4":
+        return MediaType.VIDEO, "video.mp4"
+    raise PlatformError("Unsupported Eitaa attachment.", code=415)
+
+
+async def _download(client, handle, post_id, output):
+    resolved = await client.search.resolve_username(handle)
+    channel_id = resolved.get("peer", {}).get("channel_id")
+    chat = next((c for c in resolved.get("chats", []) if c.get("id") == channel_id), None)
+    if (not channel_id or not chat or not chat.get("broadcast") or chat.get("left") or chat.get("noforwards")
+            or chat.get("restricted") or chat.get("username", "").lower() != handle):
+        raise PlatformError("Join the public channel and check its sharing permissions.", code=403)
+    peer = {"_": "inputPeerChannel", "channel_id": channel_id, "access_hash": chat["access_hash"]}
+    post = await client.messages.get_by_id(peer, post_id)
+    if (not post or post.get("id") != post_id or post.get("peer_id", {}).get("channel_id") != channel_id
+            or post.get("noforwards") or post.get("restriction_reason") or post.get("ttl_period")):
+        raise PlatformError("Eitaa post missing or restricted.", code=403)
+    media = post.get("media") or {}
+    if media.get("ttl_seconds"):
+        raise PlatformError("Temporary media cannot be copied.", code=403)
+    doc = media.get("document") or {}
+    kind, name = _file_type(doc)
+    size = doc.get("size", 0)
+    if not 0 < size <= LIMIT:
+        raise PlatformError("Eitaa file empty or over 50 MiB.", code=413)
+    location = {"_": "inputDocumentFileLocation", "id": doc["id"], "access_hash": doc["access_hash"],
+                "file_reference": doc.get("file_reference", b""), "thumb_size": ""}
+    while output.tell() < size:
+        limit = min(512 * 1024, size - output.tell())
+        response = await client.invoke_object("upload.getFile", {
+            "location": location, "offset": output.tell(), "limit": limit, "cdn_supported": False,
+        }, kind="download")
+        chunk = response.get("bytes")
+        if response.get("_") != "upload.file" or not chunk or len(chunk) > limit:
+            raise PlatformError("Incomplete Eitaa file.", code=502)
+        output.write(chunk)
+    output.seek(0)
+    header = output.read(12)
+    if name == "video.mp4" and header[4:8] != b"ftyp":
+        raise PlatformError("Expected an MP4 video.", code=415)
+    if name == "sticker.webp" and (header[:4] != b"RIFF" or header[8:] != b"WEBP"):
+        raise PlatformError("Expected a WebP sticker.", code=415)
+    if name == "sticker.png" and not header.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise PlatformError("Expected a PNG sticker.", code=415)
+    output.seek(0)
+    return kind, name
+
+
+async def download(source, message_id, output):
+    if not enabled(source) or not re.fullmatch(r"@[a-zA-Z0-9_]+", source.external_id):
+        raise PlatformError("Eitaa source not enabled for this reader.", code=403)
+    try:
+        async with asyncio.timeout(90), await _client() as client:
+            return await _download(client, source.external_id[1:].lower(), int(message_id), output)
+    except PlatformError:
+        raise
+    except Exception as exc:
+        # Never pass client exceptions containing session information into message logs.
+        raise PlatformError(f"Eitaa reader failed ({type(exc).__name__}).", code=502) from None

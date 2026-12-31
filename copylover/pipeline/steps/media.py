@@ -45,7 +45,8 @@ def apply_logo(image_bytes: bytes, logo_file: str | BinaryIO | None, position: s
     return out.getvalue()
 
 
-def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_index: int = 1, stack=None):
+def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_index: int = 1, stack=None,
+                 reader_file=None):
     """Bytes (cross-bot, or logo needed) or the file_id itself (same bot, nothing to change)."""
     rule = ctx.rule
     src, dst = rule.source, rule.destination
@@ -71,10 +72,12 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
     same_bot = not (account_source or bale_preview or eitaa_preview) and src.bot_id == dst.bot_id
     if same_bot and not (wants_logo or references or check_file):
         return file_id
-    output = stack.enter_context(TemporaryFile()) if stack is not None else None
+    output = stack.enter_context(TemporaryFile()) if stack is not None else reader_file
     options = {"output": output} if output is not None else {}
     try:
-        if account_source:
+        if reader_file is not None:
+            data = reader_file
+        elif account_source:
             from platforms.telegram.account import download_media
 
             data = async_to_sync(download_media)(src.external_id, ctx.msg.chat_id, file_id, **options)

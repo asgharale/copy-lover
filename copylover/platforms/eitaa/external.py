@@ -45,6 +45,10 @@ class EitaaClient(PlatformClient):
             file.seek(0)
         content_type = {"photo": "image/jpeg", "video": "video/mp4",
                         "animation": "image/gif"}.get(media_type, "application/octet-stream")
+        if media_type == "document" and filename == "sticker.webm":
+            content_type = "video/webm"
+        elif media_type == "document" and filename == "sticker.tgs":
+            content_type = "application/x-tgsticker"
         if media_type == "photo":
             # Public Eitaa stickers can be WebP or PNG despite the photo.jpg placeholder.
             if hasattr(file, "seek"):

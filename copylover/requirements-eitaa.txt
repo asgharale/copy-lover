@@ -1,0 +1,2 @@
+# Optional account reader, separate from the public watcher.
+eitaa-cli @ https://github.com/MokhtariF1/eitaa-cli/archive/685a71e12d78cf58cb18074e08aad4c8e06981a0.zip
