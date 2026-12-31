@@ -152,19 +152,47 @@ class ChannelAnalysisTests(TestCase):
             with open(path, "rb") as stream:
                 self.assertEqual(matching_filter(ctx, brand, stream.read()), {"slot": 2, "removed_file": "gif"})
 
-    def test_eitaa_video_download_failure_falls_back_to_permalink(self):
+    def test_eitaa_video_download_failure_never_publishes_partial_post(self):
         self.source.source_mode = self.source.SourceMode.EITAA_PUBLIC
         self.source.save(update_fields=["source_mode"])
         msg = IncomingMessage("eitaa", "news", "channel", "44", chat_username="news",
                               text="خبر\n\nhttps://eitaa.com/news/44", media_type=MediaType.VIDEO,
                               media_file_id="https://eitaa.com/download_missing", source_mode="eitaa_public")
         client = Mock(caption_limit=1024, text_limit=4096)
-        client.send_text.return_value = SentMessage("fallback-1")
         with (patch("pipeline.steps.publish.get_client", return_value=client),
               patch("platforms.eitaa.public_preview.download_media", side_effect=OSError("app-only"))):
-            result = publish(Context(self.rule, msg))
-        self.assertFalse(result.has_media)
-        client.send_text.assert_called_once_with("-1002", msg.text)
+            with self.assertRaises(OSError):
+                publish(Context(self.rule, msg))
+        client.send_text.assert_not_called()
+
+    def test_full_banner_wins_over_higher_scoring_emblem(self):
+        from intelligence.logos import replace_logos
+        photo = Image.new("RGB", (240, 100), "white")
+        ImageDraw.Draw(photo).rectangle((20, 30, 219, 69), fill="black")
+        matches = [{"score": .95, "box": [20, 30, 40, 40]},
+                   {"score": .92, "box": [20, 30, 200, 40]}]
+        self.assertTrue(replace_logos(photo, Image.new("RGBA", (40, 40), "red"), matches))
+        self.assertEqual(photo.getpixel((120, 50)), (255, 0, 0))
+        self.assertGreater(photo.getpixel((190, 50))[0], 230)
+
+    def test_public_sticker_sent_as_webp_instead_of_link(self):
+        from platforms.eitaa.external import EitaaClient
+        from platforms.eitaa.public_preview import parse_preview
+        html = """
+        <div class="etme_channel_history"><div class="etme_widget_message" data-post="news/13">
+          <div class="etme_widget_message_date"><time datetime="2026-01-01T10:00:00Z"></time></div>
+          <a class="etme_widget_message_sticker_wrap"><i style="background-image:url('/download_ab')"></i></a>
+        </div></div>"""
+        _, [(_, msg)] = parse_preview(html, "news")
+        self.assertEqual(msg.media_file_id, "https://eitaa.com/download_ab")
+        client = EitaaClient("test")
+        data = b"RIFF1234WEBP"
+        with (patch("pipeline.steps.publish.get_client", return_value=client),
+              patch("platforms.eitaa.public_preview.download_media", return_value=data),
+              patch.object(client, "_call", return_value={"message_id": 1}) as call):
+            self.assertTrue(publish(Context(self.rule, msg)).has_media)
+        call.assert_called_once_with("sendFile", {"chat_id": "-1002", "caption": ""},
+                                     files={"file": ("sticker.webp", data, "image/webp")})
 
     def test_eitaa_mixed_public_post_through_sendfile(self):
         from platforms.eitaa.external import EitaaClient
@@ -194,9 +222,9 @@ class ChannelAnalysisTests(TestCase):
               patch("platforms.eitaa.public_preview.download_media", side_effect=download),
               patch("platforms.eitaa.external._http.post", side_effect=post)):
             publish(Context(self.rule, msg))
-        self.assertEqual(uploads, [("sendFile", "خبر\n\nhttps://eitaa.com/news/13", b"aa"), ("sendFile", "", b"cc")])
+        self.assertEqual(uploads, [("sendFile", "خبر", b"aa"), ("sendFile", "", b"cc")])
 
-    def test_eitaa_video_link_survives_signature_cleanup_and_download_error(self):
+    def test_eitaa_missing_video_does_not_send_signature_or_source_link(self):
         from .runner import format_for_destination
         from routing.models import SignaturePattern
         SignaturePattern.objects.create(source=self.source, pattern="امضای قدیمی")
@@ -211,9 +239,10 @@ class ChannelAnalysisTests(TestCase):
             api = Mock(text_limit=4096)
             with (patch("pipeline.steps.publish.get_client", return_value=api),
                   patch("platforms.eitaa.public_preview.download_media", side_effect=OSError()) as download):
-                publish(ctx)
+                with self.assertRaises(OSError if file_id else Skip):
+                    publish(ctx)
             self.assertEqual(download.call_count, int(bool(file_id)))
-            api.send_text.assert_called_once_with("-1002", "بالا\n\nخبر\n\nhttps://eitaa.com/news/152071\n\nپایین")
+            api.send_text.assert_not_called()
             api.send_media.assert_not_called()
 
     def test_customer_daily_stats_link_to_scoped_message_log(self):

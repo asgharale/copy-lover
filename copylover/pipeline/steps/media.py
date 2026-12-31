@@ -7,8 +7,8 @@ from asgiref.sync import async_to_sync
 from PIL import Image, ImageOps
 
 from intelligence.caption_media import MAX_BYTES, matching_filter
-from platforms.base import MediaType, PlatformError
-from .branding import add_video_link
+from platforms.base import MediaType
+from ..context import Skip
 from platforms.registry import get_client
 
 log = logging.getLogger(__name__)
@@ -86,16 +86,10 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
             from platforms.eitaa.public_preview import download_media
 
             if media_type == MediaType.VIDEO and not file_id:
-                add_video_link(ctx)
-                return None
-            try:
-                data = download_media(file_id, **options)
-            except (PlatformError, OSError):
-                if media_type != MediaType.VIDEO:
-                    raise
-                add_video_link(ctx)
-                log.info("Eitaa video unavailable, falling back to permalink for %s", ctx.msg.message_id)
-                return None
+                if ctx.msg.album:
+                    return None
+                raise Skip("eitaa_media_unavailable")
+            data = download_media(file_id, **options)
         else:
             src_client = dest_client if same_bot else get_client(src.bot.platform, src.bot.token)
             if output is None:

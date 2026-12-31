@@ -45,6 +45,17 @@ class EitaaClient(PlatformClient):
             file.seek(0)
         content_type = {"photo": "image/jpeg", "video": "video/mp4",
                         "animation": "image/gif"}.get(media_type, "application/octet-stream")
+        if media_type == "photo":
+            # Public Eitaa stickers can be WebP or PNG despite the photo.jpg placeholder.
+            if hasattr(file, "seek"):
+                header = file.read(12)
+                file.seek(0)
+            else:
+                header = file[:12]
+            if header.startswith(b"RIFF") and header[8:] == b"WEBP":
+                filename, content_type = "sticker.webp", "image/webp"
+            elif header.startswith(b"\x89PNG\r\n\x1a\n"):
+                filename, content_type = "photo.png", "image/png"
         res = self._call("sendFile", {"chat_id": str(chat_id), "caption": caption},
                          files={"file": (filename, file, content_type)})
         return SentMessage(str(res.get("message_id", "")))

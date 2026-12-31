@@ -41,14 +41,15 @@ def _attachments(post):
                 continue  # the wrapper background is only a poster
             gif = "etme_widget_message_gif_wrap" in node.get("class", [])
             kind, filename = (MediaType.ANIMATION, "animation.gif") if gif else (MediaType.PHOTO, "photo.jpg")
-            candidates = [node, *node.select("img")]
+            candidates = [node, *node.select("img, [style*=background-image]")]
         url = next((url for el in candidates for key in ("src", "data-src")
                     if (url := _media_url(el.get(key)))), None)
         if not url and kind != MediaType.VIDEO:
-            background = _BACKGROUND.search(node.get("style", ""))
-            url = _media_url(background[1]) if background else None
-        # A missing video URL still identifies a video. Keep the permalink out
-        # of the source caption so signature removal cannot consume it.
+            for candidate in candidates:
+                background = _BACKGROUND.search(candidate.get("style", ""))
+                if background and (url := _media_url(background[1])):
+                    break
+        # A video poster is not a downloadable movie.
         if url or kind == MediaType.VIDEO:
             items.append({"media_type": kind, "file_id": url, "file_name": filename})
     return items
@@ -81,7 +82,8 @@ def parse_preview(html, handle, since=None):
                 br.replace_with("\n")
         text = message_text.get_text().strip() if message_text else ""
         items = _attachments(post)
-        # Generic app-only placeholders (including stickers) are not videos.
+        if not items and post.select_one(".message_media_not_supported, .etme_widget_message_sticker_wrap"):
+            items = [{"media_type": MediaType.UNSUPPORTED}]
         if not text and not items:
             continue
         first = items[0] if items else {}

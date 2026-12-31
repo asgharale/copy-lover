@@ -114,7 +114,12 @@ def _overlaps(box, previous):
 def replace_logos(photo, logo, matches):
     """Reconstruct the background, then optionally place the destination logo."""
     boxes = []
-    for match in sorted(matches, key=lambda match: match["score"], reverse=True):
+    # A small emblem can score higher than the complete banner containing it.
+    def priority(match):
+        _, _, width, height = match["box"]
+        return width * height, match["score"]
+
+    for match in sorted(matches, key=priority, reverse=True):
         x, y, width, height = match["box"]
         box = (max(0, x), max(0, y), min(photo.width, x + width), min(photo.height, y + height))
         if box[0] < box[2] and box[1] < box[3] and not any(_overlaps(box, other) for other in boxes):

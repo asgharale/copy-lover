@@ -10,6 +10,8 @@ def run(ctx):
             raise Skip("empty")
         return
     if msg.media_type == MediaType.UNSUPPORTED:
+        if msg.source_mode == "eitaa_public":
+            raise Skip("eitaa_media_unavailable")
         raise Skip("unsupported_type")
     has_media = msg.media_type != MediaType.NONE
     if mode == CopyRule.Mode.TEXT_ONLY and has_media:

@@ -26,7 +26,6 @@ class Context:
     logo_matches: list = field(default_factory=list)
     caption_references: dict = field(default_factory=dict)
     has_body: bool = True
-    delivery_suffix: str = field(default="", init=False)
     force: bool = False         # admin approved: skip the duplicate check
     fp_failed: bool = False
     _fp: object = None

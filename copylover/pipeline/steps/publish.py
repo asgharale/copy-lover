@@ -67,6 +67,9 @@ def _publish_album_files(ctx, client, chat, stack) -> Published:
         if file is not None:
             items.append(MediaItem(mt, file, it.get("file_name")))
     if not items:
+        if ctx.msg.source_mode == "eitaa_public" and any(
+                it["media_type"] == MediaType.VIDEO and not it["file_id"] for it in ctx.msg.album):
+            raise Skip("eitaa_media_unavailable")
         return _caption_only(ctx, client, chat)
     text = ctx.text
     inline = len(text) <= client.caption_limit

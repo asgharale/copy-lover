@@ -282,10 +282,12 @@ class PublicSourceTests(TestCase):
         peer, all_posts = parse_eitaa(html, "news")
         self.assertEqual(peer, "news")
         _, posts = parse_eitaa(html, "news", since=all_posts[0][0])
-        photo, app_only = [message for _, message in posts]
+        photo, app_only, sticker = [message for _, message in posts]
         self.assertEqual(photo.text, "Photo\nCaption")
         self.assertEqual(photo.media_file_id, "https://eitaa.com/download_abc?token=test")
         self.assertEqual(app_only.message_id, "43")
         self.assertEqual(app_only.media_type, MediaType.VIDEO)
         self.assertIsNone(app_only.media_file_id)
         self.assertEqual(app_only.text, "")
+        self.assertEqual(sticker.media_type, MediaType.UNSUPPORTED)
+        self.assertFalse(sticker.text)
