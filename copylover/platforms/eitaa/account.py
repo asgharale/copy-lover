@@ -1,4 +1,4 @@
-"""Optional, read-only media recovery for specific public Eitaa sources."""
+"""Read-only media recovery for public Eitaa sources."""
 import asyncio
 import os
 import re
@@ -13,8 +13,12 @@ LIMIT = 50 * 1024 * 1024
 
 
 def enabled(source):
-    return bool(settings.EITAA_READER_SESSION_FILE and source.source_mode == "eitaa_public"
-                and f"{source.pk}:{source.external_id.lower()}" in settings.EITAA_READER_SOURCES)
+    if not settings.EITAA_READER_SESSION_FILE or source.source_mode != "eitaa_public":
+        return False
+    if not re.fullmatch(r"@[a-zA-Z0-9_]{1,99}", source.external_id):
+        return False
+    sources = settings.EITAA_READER_SOURCES
+    return "*" in sources or f"{source.pk}:{source.external_id.lower()}" in sources
 
 
 async def _client(login=False):
@@ -104,7 +108,7 @@ async def _download(client, handle, post_id, output):
 
 
 async def download(source, message_id, output):
-    if not enabled(source) or not re.fullmatch(r"@[a-zA-Z0-9_]+", source.external_id):
+    if not enabled(source):
         raise PlatformError("Eitaa source not enabled for this reader.", code=403)
     try:
         async with asyncio.timeout(90), await _client() as client:

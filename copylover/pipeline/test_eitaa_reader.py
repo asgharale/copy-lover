@@ -14,7 +14,7 @@ from .steps import filters
 from .steps.publish import publish
 
 
-@override_settings(EITAA_READER_SOURCES={"10:@news"}, EITAA_READER_SESSION_FILE="/reader/session.json")
+@override_settings(EITAA_READER_SOURCES={"*"}, EITAA_READER_SESSION_FILE="/reader/session.json")
 class EitaaReaderTests(SimpleTestCase):
     def setUp(self):
         self.source = SimpleNamespace(pk=10, external_id="@news", source_mode="eitaa_public", bot_id=1,
@@ -56,7 +56,28 @@ class EitaaReaderTests(SimpleTestCase):
                 self.assertTrue(publish(ctx).has_media)
             self.assertEqual(uploads, [("sendFile", "Caption", self.doc["mime_type"], self.data)])
 
-    async def test_no_access_to_another_customers_source(self):
+    async def test_new_public_source_uses_existing_session_without_registration(self):
+        self.source.pk = 987
+        self.source.external_id = "@Other_News"
+        self.chat.update(username="other_news", left=True)
+        with patch.object(account, "_client", return_value=self.reader):
+            output = BytesIO()
+            await account.download(self.source, "152195", output)
+            self.assertEqual(output.read(), self.data)
+            self.reader.search.resolve_username.assert_awaited_once_with("other_news")
+
+    def test_wildcard_excludes_nonpublic_sources_and_requires_session(self):
+        for mode, handle in [("bot", "@news"), ("bale_public", "@news"), ("eitaa_public", "-123"),
+                             ("eitaa_public", "@news/1"), ("eitaa_public", "@+private")]:
+            self.assertFalse(account.enabled(SimpleNamespace(source_mode=mode, external_id=handle)))
+        with override_settings(EITAA_READER_SESSION_FILE=""):
+            self.assertFalse(account.enabled(self.source))
+        with override_settings(EITAA_READER_SOURCES=set()):
+            self.assertFalse(account.enabled(self.source))
+
+    @override_settings(EITAA_READER_SOURCES={"10:@news"})
+    async def test_explicit_allowlist_still_limits_access(self):
+        self.assertTrue(account.enabled(self.source))
         self.source.pk = 11
         with patch.object(account, "_client") as client, self.assertRaises(PlatformError):
             await account.download(self.source, "152195", BytesIO())
