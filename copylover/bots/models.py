@@ -85,6 +85,7 @@ class Channel(TimeStampedModel):
         help_text="برای روش‌های دریافت عمومی، نام کاربری عمومی کانال را وارد کنید.",
     )
     watch_started_at = models.DateTimeField("شروع پایش عمومی", null=True, blank=True, editable=False)
+    watch_warning = models.CharField("هشدار پایش", max_length=250, blank=True, editable=False)
     delivery_enabled = models.BooleanField(
         "ارسال به این مقصد فعال است", default=True,
         help_text="با خاموش کردن، مبدأها پایش می‌شوند اما پیام تازه‌ای به این مقصد فرستاده نمی‌شود.",
@@ -155,7 +156,7 @@ class Channel(TimeStampedModel):
             return False
         return bool(type(self).objects.filter(
             pk=self.pk, source_mode=self.source_mode, external_id=self.external_id, watch_started_at__isnull=start,
-        ).update(watch_started_at=timezone.now() if start else None))
+        ).update(watch_started_at=timezone.now() if start else None, watch_warning=""))
 
 
 class Branding(TimeStampedModel):

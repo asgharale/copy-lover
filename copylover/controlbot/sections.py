@@ -7,6 +7,7 @@ from django.core.files.base import ContentFile
 from PIL import Image, UnidentifiedImageError
 
 from bots.models import Bot, Branding, Channel, Platform, normalize_external_id
+from bots.public_sources import validate_preview
 from intelligence.models import AdExample, ChannelKeyword, LineStat, PendingShare
 from platforms.base import PlatformError
 from platforms.registry import get_client, get_client_class
@@ -189,7 +190,15 @@ class ChannelsSection(Section):
         if field == "watching":
             if obj.source_mode not in Channel.AUTOMATIC_SOURCES:
                 raise ValidationError("ابتدا یکی از روش‌های پایش عمومی را انتخاب کنید.")
+            if value:
+                validate_preview(obj.source_mode, obj.external_id)
             obj.set_watching(value)
+        elif field in ("source_mode", "external_id"):
+            mode = value if field == "source_mode" else obj.source_mode
+            handle = value if field == "external_id" else obj.external_id
+            validate_preview(mode, handle)
+            obj.watch_warning = ""
+            super().set_value(obj, field, value, ctx)
         elif field == "apply_logo":
             b = self._branding(obj)
             b.apply_logo = bool(value)

@@ -592,7 +592,25 @@ class ChannelAnalysisTests(TestCase):
         self.assertTrue(Channel.objects.filter(pk=foreign.pk).exists())
         self.assertTrue(Channel.objects.filter(pk=self.destination.pk).exists())
 
+    def test_public_source_validation(self):
+        from bots.public_sources import validate_preview
+        from platforms.base import PlatformError
+        with patch("bots.public_sources.read_eitaa") as read:
+            for address in ("https://rubika.ir/newstimer_ir", "https://ble.ir/news",
+                            "https://eitaa.com/news/123", "https://eitaa.com.evil.test/news"):
+                with self.assertRaises(ValidationError):
+                    validate_preview("eitaa_public", address)
+            read.assert_not_called()
+            self.assertEqual(validate_preview("eitaa_public", "https://eitaa.com/News/?x=1"), "@news")
+            read.side_effect = PlatformError("timeout", code=502)
+            with self.assertRaisesRegex(ValidationError, "دوباره"):
+                validate_preview("eitaa_public", "@news")
+        with patch("bots.public_sources.read_bale") as read:
+            self.assertEqual(validate_preview("bale_public", "https://ble.ir/s/News"), "@news")
+            read.assert_called_once()
+
     def test_public_source_admin_saves_watch_setting_and_owner_scoped_ad_keyword(self):
+        from platforms.base import PlatformError
         call_command("setup_groups", verbosity=0)
         user = self.source.owner
         user.is_staff = True
@@ -603,7 +621,12 @@ class ChannelAnalysisTests(TestCase):
         data = {"title": "Public source", "bot": bot.pk, "external_id": "@example",
                 "source_mode": Channel.SourceMode.EITAA_PUBLIC, "watch_public": "on",
                 "branding-TOTAL_FORMS": 1, "branding-INITIAL_FORMS": 0, "branding-0-logo_position": "br"}
-        response = self.client.post(reverse("admin:bots_channel_add"), data)
+        with patch("bots.public_sources.read_eitaa", side_effect=PlatformError("contact", code=404)):
+            response = self.client.post(reverse("admin:bots_channel_add"), data)
+            self.assertContains(response, "قابل خواندن نیست")
+            self.assertFalse(bot.channels.exists())
+        with patch("bots.public_sources.read_eitaa"):
+            response = self.client.post(reverse("admin:bots_channel_add"), data)
         self.assertRedirects(response, reverse("admin:bots_channel_changelist"))
         channel = bot.channels.get()
         self.assertIsNotNone(channel.watch_started_at)
@@ -628,6 +651,11 @@ class ChannelAnalysisTests(TestCase):
         self.assertRedirects(response, reverse("admin:bots_channel_changelist"))
         channel.refresh_from_db()
         self.assertIsNone(channel.watch_started_at)
+        with patch("bots.public_sources.read_eitaa", side_effect=PlatformError("contact", code=404)):
+            self.client.post(reverse("admin:bots_channel_changelist"),
+                             {"action": "start_watching", "_selected_action": [channel.pk]})
+            channel.refresh_from_db()
+            self.assertIsNone(channel.watch_started_at)
         self.assertTrue(AdKeyword.objects.filter(owner=user, channel=channel, keyword="رزرو تبلیغ").exists())
         response = self.client.get(reverse("admin:routing_copyrule_add"))
         channels = response.context["adminform"].form.fields["destination"].queryset

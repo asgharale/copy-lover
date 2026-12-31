@@ -48,18 +48,30 @@ class CopyRuleAdminForm(forms.ModelForm):
 @admin.register(CopyRule)
 class CopyRuleAdmin(OwnerScopedAdmin):
     form = CopyRuleAdminForm
-    list_display = ("source", "destination", "mode", "dedup_policy", "is_active", "preview_link")
+    list_display = ("source", "destination", "mode", "dedup_policy", "is_active", "source_status", "preview_link")
+    list_select_related = ("source__bot", "destination__bot")
     change_form_template = "admin/rule_change.html"
     list_filter = ("mode", "dedup_policy", "is_active")
     list_editable = ("is_active",)
     fieldsets = (
-        (None, {"fields": ("source", "destination", "mode", "is_active", "skip_ads",
+        (None, {"fields": ("source", "source_status", "destination", "mode", "is_active", "skip_ads",
                            "use_llm", "ai_status", "replace_signature")}),
         ("ظاهر پیام در این مقصد", {"fields": ("prefix", "suffix", "replacements", "logo_action")}),
         ("تنظیمات پیشرفته", {"fields": ("sync_edits", "dedup_policy", "dedup_window_days",
                                         "dedup_threshold"), "classes": ("collapse",)}),
     )
-    readonly_fields = ("ai_status",)
+    readonly_fields = ("ai_status", "source_status")
+
+    @admin.display(description="وضعیت مبدأ")
+    def source_status(self, obj):
+        if not obj or not obj.source_id:
+            return "برای ارسال، پایش مبدأ عمومی را در بخش کانال‌ها روشن کنید."
+        source = obj.source
+        if source.watch_warning:
+            return "⚠ " + source.watch_warning
+        if source.source_mode in Channel.AUTOMATIC_SOURCES and not source.watch_started_at:
+            return "پایش مبدأ خاموش است."
+        return "—"
 
     def get_changeform_initial_data(self, request):
         initial = super().get_changeform_initial_data(request)

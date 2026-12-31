@@ -5,6 +5,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from bots.models import Channel
+from bots.public_sources import preview_error
 from pipeline.models import PublicReadCursor
 from pipeline.services import watched_channels
 from pipeline.tasks import queue_channel_message
@@ -67,14 +68,20 @@ class PublicWatchCommand(BaseCommand):
                     wait = interval
                     for mode, platform, poll in self.get_sources():
                         for channel in watched_channels(mode, platform):
+                            warning = ""
                             try:
                                 poll(client, channel)
                             except PlatformError as error:
+                                warning = preview_error(mode, error)
                                 errors = True
                                 self.stderr.write(f"{channel.external_id}: {error}")
                                 if error.code == 429:
                                     wait = max(wait, error.retry_after or 60)
                                     break
+                            finally:
+                                if channel.watch_warning != warning:
+                                    Channel.objects.filter(pk=channel.pk, watch_started_at=channel.watch_started_at,
+                                                           external_id=channel.external_id).update(watch_warning=warning)
                     if options["once"]:
                         if errors:
                             raise CommandError("One or more public previews could not be checked.")

@@ -12,6 +12,7 @@ from platforms.base import PlatformError
 from platforms.registry import get_client, get_client_class
 from routing.models import AdKeyword, CopyRule, MessageLog, SignaturePattern
 from .models import Bot, Branding, Channel
+from .public_sources import PREVIEWS, validate_preview
 
 
 class BotAdminForm(forms.ModelForm):
@@ -186,6 +187,18 @@ class ChannelAdminForm(forms.ModelForm):
         data = super().clean()
         if data.get("watch_public") and data.get("source_mode") not in Channel.AUTOMATIC_SOURCES:
             self.add_error("watch_public", "برای روشن‌کردن پایش، یک روش دریافت عمومی انتخاب کنید.")
+        mode = data.get("source_mode")
+        value = data.get("external_id")
+        if mode not in PREVIEWS:
+            self.instance.watch_warning = ""
+        if mode in PREVIEWS and value and (not self.instance.pk or
+                {"external_id", "bot", "source_mode"}.intersection(self.changed_data) or
+                (data.get("watch_public") and not self.instance.watch_started_at)):
+            try:
+                data["external_id"] = validate_preview(mode, value)
+                self.instance.watch_warning = ""
+            except ValidationError as exc:
+                self.add_error("external_id", exc)
         return data
 
 
@@ -254,9 +267,9 @@ class ChannelAdmin(OwnerScopedAdmin):
 
     search_fields = ("title", "external_id", "username")
     inlines = [BrandingInline, SignatureInline, ChannelKeywordInline, AdKeywordInline]
-    readonly_fields = ("watch_started_at",)
+    readonly_fields = ("watch_started_at", "watch_warning")
     fieldsets = (
-        (None, {"fields": ("title", "bot", "external_id", "source_mode", "watch_public", "watch_started_at")}),
+        (None, {"fields": ("title", "bot", "external_id", "source_mode", "watch_public", "watch_started_at", "watch_warning")}),
         ("فعالیت مقصد", {"description": "این بخش فقط برای کانال مقصد است. خاموش کردن ارسال، پایش مبدأ را متوقف نمی‌کند. ساعت‌ها بر اساس وقت تهران هستند و بازهٔ شبانه می‌تواند از نیمه‌شب عبور کند.",
                            "fields": ("delivery_enabled", "quiet_start", "quiet_end")}),
         ("جزئیات کانال", {"fields": ("topic", "username"), "classes": ("collapse",)}),
@@ -269,6 +282,8 @@ class ChannelAdmin(OwnerScopedAdmin):
     @admin.display(description="پایش عمومی")
     def watching(self, obj):
         if obj.source_mode in Channel.AUTOMATIC_SOURCES:
+            if obj.watch_warning:
+                return "⚠ " + obj.watch_warning
             if not obj.watch_started_at:
                 return "خاموش"
             if not obj.destination_count:
@@ -293,7 +308,14 @@ class ChannelAdmin(OwnerScopedAdmin):
 
     @admin.action(permissions=["change"], description="شروع پایش عمومی از همین حالا")
     def start_watching(self, request, queryset):
-        changed = sum(channel.set_watching(True) for channel in queryset)
+        changed = 0
+        for channel in queryset.filter(watch_started_at__isnull=True):
+            try:
+                validate_preview(channel.source_mode, channel.external_id)
+            except ValidationError as exc:
+                self.message_user(request, f"{channel.title} — {exc.messages[0]}", messages.ERROR)
+                continue
+            changed += channel.set_watching(True)
         self.message_user(request, f"پایش {changed} کانال آغاز شد.")
 
     @admin.action(permissions=["change"], description="توقف پایش عمومی")
