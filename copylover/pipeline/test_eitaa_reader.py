@@ -45,7 +45,10 @@ class EitaaReaderTests(SimpleTestCase):
             api = EitaaClient("dummy")
             uploads = []
 
-            def send(method, data, files):
+            def send(method, data, files=None):
+                if method == "sendMessage":
+                    uploads.append((method, data["text"]))
+                    return {"message_id": 100}
                 name, stream, mime = files["file"]
                 uploads.append((method, data["caption"], mime, stream.read()))
                 return {"message_id": 99}
@@ -53,8 +56,22 @@ class EitaaReaderTests(SimpleTestCase):
             with (patch.object(account, "_client", return_value=self.reader),
                   patch("pipeline.steps.publish.get_client", return_value=api),
                   patch.object(api, "_call", side_effect=send)):
-                self.assertTrue(publish(ctx).has_media)
-            self.assertEqual(uploads, [("sendFile", "Caption", self.doc["mime_type"], self.data)])
+                result = publish(ctx)
+            self.assertTrue(result.has_media)
+            self.assertEqual(result.message_id, "99")
+            self.assertEqual(result.is_split, kind == MediaType.UNSUPPORTED)
+            if kind == MediaType.UNSUPPORTED:
+                self.assertEqual(uploads, [("sendFile", "", "image/webp", self.data), ("sendMessage", "Caption")])
+            else:
+                self.assertEqual(uploads, [("sendFile", "Caption", "video/mp4", self.data)])
+
+    def test_caption_failure_does_not_retry_delivered_sticker(self):
+        api = EitaaClient("dummy")
+        with patch.object(api, "_call", side_effect=[{"message_id": 99}, PlatformError("timeout")]) as call:
+            with self.assertRaises(PlatformError) as error:
+                api.send_media("@out", MediaType.PHOTO, b"RIFF1234WEBP", "Caption")
+        self.assertFalse(error.exception.is_transient)
+        self.assertEqual([c.args[0] for c in call.call_args_list], ["sendFile", "sendMessage"])
 
     async def test_new_public_source_uses_existing_session_without_registration(self):
         self.source.pk = 987

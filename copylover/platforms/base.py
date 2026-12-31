@@ -65,6 +65,7 @@ class IncomingMessage:
 @dataclass
 class SentMessage:
     message_id: str
+    is_split: bool = False
 
 
 @dataclass

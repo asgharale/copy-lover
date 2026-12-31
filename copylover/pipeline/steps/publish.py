@@ -133,8 +133,11 @@ def _publish_single(ctx, client, chat, reader_file=None):
         return _caption_only(ctx, client, chat)
     if len(text) <= client.caption_limit:
         sent = client.send_media(chat, msg.media_type, file, text, filename=msg.media_file_name)
-        return Published(sent.message_id, True, False)
+        return Published(sent.message_id, True, sent.is_split)
     sent = client.send_media(chat, msg.media_type, file, "", filename=msg.media_file_name)
-    for p in split_text(text, client.text_limit):
-        client.send_text(chat, p)
+    try:
+        for p in split_text(text, client.text_limit):
+            client.send_text(chat, p)
+    except PlatformError as exc:
+        raise PlatformError(f"فایل ارسال شد ولی ارسال متن آن ناموفق بود: {exc}", code=400) from exc
     return Published(sent.message_id, True, True)

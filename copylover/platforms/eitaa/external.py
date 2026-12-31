@@ -60,6 +60,14 @@ class EitaaClient(PlatformClient):
                 filename, content_type = "sticker.webp", "image/webp"
             elif header.startswith(b"\x89PNG\r\n\x1a\n"):
                 filename, content_type = "photo.png", "image/png"
-        res = self._call("sendFile", {"chat_id": str(chat_id), "caption": caption},
+        # Eitaayar rejects WebP stickers with a nonempty caption.
+        separate = bool(caption and filename.lower().endswith(".webp"))
+        res = self._call("sendFile", {"chat_id": str(chat_id), "caption": "" if separate else caption},
                          files={"file": (filename, file, content_type)})
-        return SentMessage(str(res.get("message_id", "")))
+        if separate:
+            try:
+                self.send_text(chat_id, caption)
+            except PlatformError as exc:
+                # The sticker already arrived. Retrying would send it twice.
+                raise PlatformError(f"استیکر ارسال شد ولی ارسال متن آن ناموفق بود: {exc}", code=400) from exc
+        return SentMessage(str(res.get("message_id", "")), is_split=separate)
