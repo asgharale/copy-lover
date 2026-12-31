@@ -61,6 +61,25 @@ class CopyRuleAdmin(OwnerScopedAdmin):
     )
     readonly_fields = ("ai_status",)
 
+    def get_changeform_initial_data(self, request):
+        initial = super().get_changeform_initial_data(request)
+        if initial.get("source") and not initial.get("destination") and not request.user.is_superuser:
+            destinations = list(Channel.objects.filter(
+                owner=request.user, source_mode=Channel.SourceMode.BOT, bot__is_active=True,
+            ).values_list("pk", flat=True)[:2])
+            if len(destinations) == 1:
+                initial["destination"] = destinations[0]
+        return initial
+
+    def save_model(self, request, obj, form, change):
+        source = obj.source
+        if (not change and obj.is_active and source.watch_started_at
+                and not source.outgoing_rules.filter(is_active=True).exists()):
+            # A public source may have been saved days before its first connection.
+            source.watch_started_at = timezone.now()
+            source.save(update_fields=["watch_started_at"])
+        super().save_model(request, obj, form, change)
+
     def get_urls(self):
         return [path("<int:pk>/preview/", self.admin_site.admin_view(self.preview),
                      name="preview_copyrule")] + super().get_urls()

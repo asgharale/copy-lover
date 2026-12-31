@@ -10,7 +10,7 @@ from core.admin import OwnerScopedAdmin
 from intelligence.models import ChannelKeyword
 from platforms.base import PlatformError
 from platforms.registry import get_client, get_client_class
-from routing.models import AdKeyword, SignaturePattern
+from routing.models import AdKeyword, CopyRule, MessageLog, SignaturePattern
 from .models import Bot, Branding, Channel
 
 
@@ -211,6 +211,16 @@ class ChannelAdmin(OwnerScopedAdmin):
     list_filter = (ChannelRoleFilter, "bot__platform", "source_mode")
     list_select_related = ("bot",)
 
+    def get_deleted_objects(self, objs, request):
+        deleted, counts, missing, protected = super().get_deleted_objects(objs, request)
+        # Logs are read-only. Allow them to cascade only with the customer's own rules.
+        if MessageLog._meta.verbose_name in missing and request.user.has_perm("routing.delete_copyrule"):
+            ids = [obj.pk for obj in objs if obj.owner_id == request.user.pk]
+            rules = CopyRule.objects.filter(Q(source_id__in=ids) | Q(destination_id__in=ids))
+            if len(ids) == len(objs) and not rules.exclude(owner=request.user).exists():
+                missing.discard(MessageLog._meta.verbose_name)
+        return deleted, counts, missing, protected
+
     @admin.display(description="شناسه کانال", ordering="external_id")
     def handle(self, obj):
         return format_html('<bdi dir="ltr">{}</bdi>', obj.external_id)
@@ -218,6 +228,7 @@ class ChannelAdmin(OwnerScopedAdmin):
     def get_queryset(self, request):
         return super().get_queryset(request).annotate(
             destination_count=Count("outgoing_rules", distinct=True),
+            active_count=Count("outgoing_rules", filter=Q(outgoing_rules__is_active=True), distinct=True),
             source_count=Count("incoming_rules", distinct=True),
         )
 
@@ -225,7 +236,8 @@ class ChannelAdmin(OwnerScopedAdmin):
     def role(self, obj):
         roles = []
         if obj.destination_count or obj.source_mode != Channel.SourceMode.BOT:
-            roles.append(format_html('<span class="cl-badge cl-source">مبدأ · {} مقصد</span>', obj.destination_count))
+            label = f"{obj.active_count} قانون فعال" if obj.destination_count else "بدون مقصد"
+            roles.append(format_html('<span class="cl-badge cl-source">مبدأ · {}</span>', label))
         if obj.source_count:
             roles.append(format_html('<span class="cl-badge cl-copied">مقصد · {} مبدأ</span>', obj.source_count))
         return format_html_join(" ", "{}", ((role,) for role in roles)) if roles else "بدون اتصال"
@@ -257,7 +269,11 @@ class ChannelAdmin(OwnerScopedAdmin):
     @admin.display(description="پایش عمومی")
     def watching(self, obj):
         if obj.source_mode in Channel.AUTOMATIC_SOURCES:
-            return "روشن" if obj.watch_started_at else "خاموش"
+            if not obj.watch_started_at:
+                return "خاموش"
+            if not obj.destination_count:
+                return "برای شروع، اتصال به مقصد را بزنید و قانون را ذخیره کنید."
+            return "روشن" if obj.active_count else "متوقف تا فعال‌سازی قانون کپی"
         return "—"
 
     def save_model(self, request, obj, form, change):

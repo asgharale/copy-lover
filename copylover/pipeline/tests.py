@@ -541,6 +541,28 @@ class ChannelAnalysisTests(TestCase):
             ctx.rule.logo_action = CopyRule.LogoAction.KEEP
             self.assertEqual(prepare_item(ctx, Mock(), MediaType.PHOTO, "photo"), png(photo))
 
+    def test_customer_can_delete_channels_with_logs_only_through_own_cascade(self):
+        call_command("setup_groups", verbosity=0)
+        user = self.source.owner
+        user.is_staff = True
+        user.save()
+        user.groups.add(Group.objects.get(name="customers"))
+        self.client.force_login(user)
+        other = get_user_model().objects.create_user("other")
+        bot = Bot.objects.create(owner=other, platform="telegram", name="Other", token="test")
+        foreign = Channel.objects.create(bot=bot, title="Private", external_id="-999")
+        log = self.rule.logs.create(source_message_id="1", status="copied")
+        self.assertEqual(self.client.get(reverse("admin:routing_messagelog_delete", args=[log.pk])).status_code, 403)
+        url = reverse("admin:bots_channel_changelist")
+        data = {"action": "delete_selected", "_selected_action": [self.source.pk, foreign.pk]}
+        confirm = self.client.post(url, data)
+        self.assertFalse(confirm.context["perms_lacking"])
+        self.assertTrue(MessageLog.objects.filter(pk=log.pk).exists())
+        self.assertEqual(self.client.post(url, {**data, "post": "yes"}).status_code, 302)
+        self.assertFalse(MessageLog.objects.filter(pk=log.pk).exists())
+        self.assertTrue(Channel.objects.filter(pk=foreign.pk).exists())
+        self.assertTrue(Channel.objects.filter(pk=self.destination.pk).exists())
+
     def test_public_source_admin_saves_watch_setting_and_owner_scoped_ad_keyword(self):
         call_command("setup_groups", verbosity=0)
         user = self.source.owner
@@ -556,6 +578,16 @@ class ChannelAnalysisTests(TestCase):
         self.assertRedirects(response, reverse("admin:bots_channel_changelist"))
         channel = bot.channels.get()
         self.assertIsNotNone(channel.watch_started_at)
+        self.assertContains(self.client.get(reverse("admin:bots_channel_changelist")), "بدون مقصد")
+        self.source.delete()
+        add = reverse("admin:routing_copyrule_add")
+        response = self.client.get(add, {"source": channel.pk})
+        self.assertEqual(response.context["adminform"].form.initial["destination"], self.destination.pk)
+        response = self.client.post(add, {"source": channel.pk, "destination": self.destination.pk,
+            "mode": "clean_text", "is_active": "on", "logo_action": "default",
+            "dedup_policy": "ask", "dedup_window_days": 7, "dedup_threshold": 0.8})
+        self.assertEqual(response.status_code, 302)
+        self.assertGreater(Channel.objects.get(pk=channel.pk).watch_started_at, channel.watch_started_at)
         data.pop("watch_public")
         data.update({
             "signature_patterns-TOTAL_FORMS": 0, "signature_patterns-INITIAL_FORMS": 0,
