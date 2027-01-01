@@ -298,6 +298,8 @@ class MessageLogAdmin(OwnerScopedAdmin):
         return {
             "ad_llm": "تبلیغ طبق تشخیص هوش مصنوعی",
             "ad_signals": "نشانه‌های تبلیغ",
+            "pin_notice": "اعلان سنجاق شدن پیام",
+            "ad_sticker": "تطابق با استیکر تبلیغاتی مبدأ، کل پیام رد شد",
             "ad_similar": "مشابه نمونهٔ تبلیغ",
             "empty_without_links": "بعد از حذف لینک‌ها، متنی برای ارسال باقی نماند",
             "empty_after_strip": "پس از پاک‌سازی، متنی باقی نماند",

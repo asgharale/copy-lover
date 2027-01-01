@@ -46,7 +46,7 @@ def apply_logo(image_bytes: bytes, logo_file: str | BinaryIO | None, position: s
 
 
 def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_index: int = 1, stack=None,
-                 reader_file=None):
+                 reader_file=None, *, sticker=False):
     """Bytes (cross-bot, or logo needed) or the file_id itself (same bot, nothing to change)."""
     rule = ctx.rule
     src, dst = rule.source, rule.destination
@@ -55,7 +55,7 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
     bale_preview = ctx.msg.source_mode == src.SourceMode.BALE_PUBLIC
     eitaa_preview = ctx.msg.source_mode == src.SourceMode.EITAA_PUBLIC
     rubika = ctx.msg.source_mode == src.SourceMode.RUBIKA_ACCOUNT
-    is_photo = media_type == MediaType.PHOTO
+    is_photo = media_type == MediaType.PHOTO and not sticker
     action = rule.logo_action
     explicit = is_photo and action in (rule.LogoAction.REMOVE, rule.LogoAction.REPLACE)
     wants_logo = bool(is_photo and action == rule.LogoAction.DEFAULT
@@ -68,12 +68,16 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
     ) and any(getattr(source_branding, name) for name in (
         source_branding.GIF_FILTERS if media_type in (MediaType.VIDEO, MediaType.ANIMATION)
         else source_branding.PHOTO_FILTERS + source_branding.GIF_FILTERS))
+    if sticker and source_branding:
+        check_file = check_file or any(getattr(source_branding, name) for name in source_branding.STICKER_FILTERS)
     if explicit and not references:
         raise ValueError("Missing source logo references")
     same_bot = not (account_source or bale_preview or eitaa_preview or rubika) and src.bot_id == dst.bot_id
     if same_bot and not (wants_logo or references or check_file):
         return file_id
-    output = stack.enter_context(TemporaryFile()) if stack is not None else reader_file
+    output = reader_file
+    if output is None and stack is not None:
+        output = stack.enter_context(TemporaryFile())
     options = {"output": output} if output is not None else {}
     try:
         if reader_file is not None:
@@ -116,9 +120,11 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
         data = output.read() if wants_logo or references else output.read(MAX_BYTES + 1)
         output.seek(0)
     if check_file:
-        match = matching_filter(ctx, source_branding, data)
+        match = matching_filter(ctx, source_branding, data, sticker=sticker)
         if match:
             ctx.logo_matches.append({"image": image_index, **match})
+            if match["removed_file"] == "sticker":
+                raise Skip("ad_sticker")
             return None
     matches = []
     if references:

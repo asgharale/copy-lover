@@ -2,12 +2,14 @@ from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 from django.test import SimpleTestCase, override_settings
 
 from bots.models import Channel
 from platforms.base import IncomingMessage, MediaType, PlatformError
 from platforms.eitaa import account
 from platforms.eitaa.external import EitaaClient
+from platforms.public_http import fetch_public
 from routing.models import CopyRule
 from .context import Context
 from .steps import filters
@@ -32,6 +34,95 @@ class EitaaReaderTests(SimpleTestCase):
         self.reader.messages.get_by_id = AsyncMock(return_value=self.post)
         self.reader.invoke_object = AsyncMock(side_effect=lambda _, args, **kw: {
             "_": "upload.file", "bytes": self.data[args["offset"]:args["offset"] + 6]})
+
+    async def test_expired_token_renews_once_and_retries_download(self):
+        class Base:
+            invoke = AsyncMock(side_effect=[{"_": "eitaa_updates_expire_token"}, {"token": "new"},
+                                            {"_": "upload.file"}])
+
+        class Reader(account.RefreshTokenMixin, Base):
+            pass
+
+        client = Reader()
+        client.profile = SimpleNamespace(name="test", token="old")
+        client.store = AsyncMock()
+        client.store.aget.return_value = SimpleNamespace(token="old")
+        client.settings = MagicMock()
+        client.save_profile = AsyncMock()
+        self.assertEqual(await client.invoke("upload.getFile", {}, kind="download"), {"_": "upload.file"})
+        self.assertEqual(client.profile.token, "new")
+        client.save_profile.assert_awaited_once()
+        self.assertEqual(Base.invoke.await_args_list[1].args[0], "eitaaRefreshToken")
+        self.assertEqual(Base.invoke.await_args_list[2].kwargs["kind"], "download")
+
+    def test_public_video_ranges_are_complete_or_rejected(self):
+        def read(last, limit=8):
+            def serve(req):
+                second = "Range" in req.headers
+                if second:
+                    self.assertEqual(req.headers["Range"], "bytes=4-")
+                return httpx.Response(206, content=b"efgh" if second else b"abcd", headers={
+                    "content-type": "video/mp4", "content-range": last if second else "bytes 0-3/8"})
+            with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+                return fetch_public(client, "https://eitaa.com/download_abc", limit, ("video/",), "Eitaa", BytesIO())
+        self.assertEqual(read("bytes 4-7/8").getvalue(), b"abcdefgh")
+        for span in ("bytes 0-3/8", "bytes 5-7/8", "bytes 4-7/9", "bytes 4-6/8", ""):
+            with self.assertRaises(PlatformError):
+                read(span)
+        with self.assertRaises(PlatformError) as e:
+            read("bytes 4-7/8", limit=7)
+        self.assertEqual(e.exception.code, 413)
+
+    def test_album_app_only_video_recovered_in_order_with_one_caption(self):
+        items = [dict(media_type="photo", file_id="a"), dict(media_type="video", file_id=None)]
+        msg = IncomingMessage("eitaa", "news", "channel", "152194", text="تست", source_mode="eitaa_public",
+                              media_type=MediaType.PHOTO, album=items)
+        self.post["grouped_id"] = 58
+        photo = dict(self.post, id=152194, media={"photo": {}})
+        self.reader.messages.history = AsyncMock(return_value={"messages": [self.post, photo]})
+        sent = []
+        def send(method, data, files):
+            sent.append((data["caption"], files["file"][1].read()))
+            return {"message_id": 1}
+        with (patch.object(account, "_client", return_value=self.reader),
+              patch("platforms.eitaa.public_preview.download_media", side_effect=lambda url, output: output.write(b"pic")),
+              patch("pipeline.steps.publish.get_client", return_value=EitaaClient("dummy")),
+              patch.object(EitaaClient, "_call", side_effect=send)):
+            publish(Context(self.rule, msg))
+            self.assertEqual(sent, [("تست", b"pic"), ("", self.data)])
+            photo["grouped_id"] = 57
+            with self.assertRaises(PlatformError):
+                publish(Context(self.rule, msg))
+            self.assertEqual(len(sent), 2)
+
+    def test_long_album_caption_starts_on_first_file(self):
+        items = [dict(media_type="photo", file_id=key) for key in ("one", "two")]
+        msg = IncomingMessage("eitaa", "news", "channel", "34", text="12345 6789", source_mode="eitaa_public",
+                              media_type=MediaType.PHOTO, album=items)
+        api = EitaaClient("test")
+        api.caption_limit = 5
+        with (patch("platforms.eitaa.public_preview.download_media", side_effect=lambda url, output: output.write(b"pic")),
+              patch("pipeline.steps.publish.get_client", return_value=api),
+              patch.object(api, "_call", return_value={"message_id": 1}) as send):
+            publish(Context(self.rule, msg))
+            self.assertEqual([c.args[1].get("caption", c.args[1].get("text")) for c in send.call_args_list],
+                             ["12345", "", "6789"])
+
+    def test_expired_public_video_url_restarts_on_account_before_upload(self):
+        msg = IncomingMessage("eitaa", "news", "channel", "152195", text="test", source_mode="eitaa_public",
+                              media_type=MediaType.VIDEO, media_file_id="expired")
+        def fail(url, output):
+            output.write(b"partial" * 4)
+            raise PlatformError("unavailable", code=410)
+        def send(method, data, files):
+            self.assertEqual(files["file"][1].read(), self.data)
+            return {"message_id": 2}
+        with (patch.object(account, "_client", return_value=self.reader),
+              patch("platforms.eitaa.public_preview.download_media", side_effect=fail),
+              patch("pipeline.steps.publish.get_client", return_value=EitaaClient("dummy")),
+              patch.object(EitaaClient, "_call", side_effect=send) as api):
+            publish(Context(self.rule, msg))
+            api.assert_called_once()
 
     def test_video_and_sticker_go_through_sendfile(self):
         for kind in (MediaType.VIDEO, MediaType.UNSUPPORTED):

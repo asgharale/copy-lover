@@ -22,6 +22,8 @@ class EitaaClient(PlatformClient):
             raise PlatformError(f"Eitaayar request failed ({type(e).__name__})") from None
         if not body.get("ok", False):
             msg = body.get("description") or body.get("message") or str(body)
+            if "chat not found" in str(msg).lower():
+                raise PlatformError("ایتایار کانال مقصد را پیدا نکرد. شناسهٔ مقصد در ایتایار و دسترسی انتشار ربات را بررسی کنید.", code=400)
             raise PlatformError(str(msg).replace(self.token, "[redacted]"),
                                 code=r.status_code if r.status_code >= 400 else 400)
         return body.get("result") or {}

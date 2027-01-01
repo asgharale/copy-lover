@@ -1,10 +1,20 @@
+import re
+
 from platforms.base import MediaType
 from routing.models import CopyRule
 from ..context import Skip
 
+PIN_NOTICE = re.compile(
+    r"(?:سنجاق (?:کردن )?(?:پیام|پیغام)|(?:پیام|پیغام)ی?(?: [^\n]{1,100})? سنجاق شد"
+    r"|(?:پیام|پیغام)ی?(?: [^\n]{1,100})? را سنجاق کرد)[.!؟]?"
+)
+
 
 def run(ctx):
     msg, mode = ctx.msg, ctx.rule.mode
+    notice = (msg.text or "").strip(" \t\n📌\u200f\u200e").replace("ي", "ی").replace("\u200c", " ")
+    if msg.media_type == MediaType.NONE and PIN_NOTICE.fullmatch(notice):
+        raise Skip("pin_notice")
     if mode == CopyRule.Mode.CLEAN_TEXT:
         if not ctx.text.strip():
             raise Skip("empty")

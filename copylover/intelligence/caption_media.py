@@ -116,12 +116,14 @@ def _similar(left, right):
     return True
 
 
-def matching_filter(ctx, branding, data):
+def matching_filter(ctx, branding, data, *, sticker=False):
     if len(data) > MAX_BYTES:
         return None
     video = data[4:8] == b"ftyp"
     animated = video or data.startswith((b"GIF87a", b"GIF89a"))
     fields = branding.GIF_FILTERS if animated else branding.PHOTO_FILTERS
+    if sticker:
+        fields = branding.STICKER_FILTERS + fields
     if not any(getattr(branding, name) for name in fields):
         return None
     try:
@@ -141,7 +143,7 @@ def matching_filter(ctx, branding, data):
         return None
     if incoming is None:
         return None
-    for slot, name in enumerate(fields, 1):
+    for name in fields:
         reference = getattr(branding, name)
         if not reference:
             continue
@@ -153,5 +155,6 @@ def matching_filter(ctx, branding, data):
                 log.warning("Unreadable caption reference %s", name)
                 continue
         if _similar(incoming, ctx.caption_references[name]):
-            return {"slot": slot, "removed_file": "gif" if animated else "photo"}
+            kind = "sticker" if name in branding.STICKER_FILTERS else "gif" if animated else "photo"
+            return {"slot": int(name[-1]), "removed_file": kind}
     return None

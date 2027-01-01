@@ -12,6 +12,28 @@ from platforms.base import MediaType, PlatformError
 LIMIT = 50 * 1024 * 1024
 
 
+class RefreshTokenMixin:
+    async def invoke(self, method, params=None, *, kind="client", token=None):
+        result = await super().invoke(method, params, kind=kind, token=token)
+        if token is not None or not isinstance(result, dict) or result.get("_") != "eitaa_updates_expire_token":
+            return result
+        # Another worker may already have renewed the shared reader session.
+        current = await self.store.aget(self.profile.name)
+        if current.token == self.profile.token:
+            s = self.settings
+            info = s.web_profile.app_info(build_version=s.build_version, app_version=s.app_version)
+            refreshed = await super().invoke("eitaaRefreshToken", {"app_info": info})
+            if not isinstance(refreshed, dict) or not refreshed.get("token"):
+                raise PlatformError("تمدید نشست خوانندهٔ ایتا ناموفق بود. ورود حساب را بررسی کنید.", code=401)
+            current.token = refreshed["token"]
+            await self.save_profile(current)
+        self.profile = current
+        result = await super().invoke(method, params, kind=kind)
+        if isinstance(result, dict) and result.get("_") == "eitaa_updates_expire_token":
+            raise PlatformError("نشست خوانندهٔ ایتا منقضی شده است.", code=401)
+        return result
+
+
 def enabled(source):
     if not settings.EITAA_READER_SESSION_FILE or source.source_mode != "eitaa_public":
         return False
@@ -36,8 +58,11 @@ async def _client(login=False):
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     elif not path.is_file() or (os.name == "posix" and path.stat().st_mode & 0o077):
         raise PlatformError("Missing or insecure Eitaa session. Use --login and file mode 600.", code=400)
-    return await EitaaClient.create(EitaaSettings(session_file=path, timeout=10, endpoint=None),
-                                    require_auth=not login)
+    class ReaderClient(RefreshTokenMixin, EitaaClient):
+        pass
+
+    return await ReaderClient.create(EitaaSettings(session_file=path, timeout=10, endpoint=None),
+                                     require_auth=not login)
 
 
 async def login():
@@ -61,7 +86,7 @@ def _file_type(doc):
     raise PlatformError("Unsupported Eitaa attachment.", code=415)
 
 
-async def _download(client, handle, post_id, output):
+async def _public_peer(client, handle):
     resolved = await client.search.resolve_username(handle)
     channel_id = resolved.get("peer", {}).get("channel_id")
     chat = next((c for c in resolved.get("chats", []) if c.get("id") == channel_id), None)
@@ -71,7 +96,42 @@ async def _download(client, handle, post_id, output):
         raise PlatformError("Could not verify the public Eitaa channel and username.", code=403)
     if chat.get("kicked") or chat.get("noforwards") or chat.get("restricted") or chat.get("restriction_reason"):
         raise PlatformError("Eitaa channel access or sharing is restricted.", code=403)
-    peer = {"_": "inputPeerChannel", "channel_id": channel_id, "access_hash": chat["access_hash"]}
+    return {"_": "inputPeerChannel", "channel_id": channel_id, "access_hash": chat["access_hash"]}
+
+
+async def album_ids(source, message_id, items):
+    """Map missing preview videos to verified members of the same Eitaa group."""
+    if not enabled(source) or not 2 <= len(items) <= 10:
+        raise PlatformError("آلبوم ایتا برای این مبدأ قابل دریافت نیست.", code=403)
+    try:
+        async with asyncio.timeout(30), await _client() as client:
+            peer = await _public_peer(client, source.external_id[1:].lower())
+            anchor = int(message_id)
+            history = await client.messages.history(peer, offset_id=anchor + 11, limit=22)
+            rows = history.get("messages", [])
+            group = next((m.get("grouped_id") for m in rows if m.get("id") == anchor), None)
+            members = sorted((m for m in rows if group and m.get("grouped_id") == group),
+                             key=lambda m: m["id"])
+            if len(members) != len(items):
+                raise PlatformError("همهٔ اعضای آلبوم ایتا قابل تأیید نیستند.", code=502)
+            ids = {}
+            for index, (post, item) in enumerate(zip(members, items), 1):
+                if post.get("peer_id", {}).get("channel_id") != peer["channel_id"]:
+                    raise PlatformError("کانال آلبوم ایتا تغییر کرده است.", code=403)
+                if item["media_type"] == MediaType.VIDEO and not item.get("file_id"):
+                    if (post.get("media") or {}).get("document", {}).get("mime_type") != "video/mp4":
+                        raise PlatformError("ترتیب ویدئوهای آلبوم ایتا قابل تأیید نیست.", code=403)
+                    ids[index] = post["id"]
+            return ids
+    except PlatformError:
+        raise
+    except Exception as exc:
+        raise PlatformError(f"Eitaa album lookup failed ({type(exc).__name__}).", code=502) from None
+
+
+async def _download(client, handle, post_id, output):
+    peer = await _public_peer(client, handle)
+    channel_id = peer["channel_id"]
     post = await client.messages.get_by_id(peer, post_id)
     if (not post or post.get("id") != post_id or post.get("peer_id", {}).get("channel_id") != channel_id
             or post.get("noforwards") or post.get("restriction_reason") or post.get("ttl_period")):

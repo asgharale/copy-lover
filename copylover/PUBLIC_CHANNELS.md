@@ -44,7 +44,9 @@ Public sources use the original post ID to avoid duplicate copies. In the source
 
 For recurring logo attachments, select **همه** in the rule and open **کانال مبدأ · حذف فایل تکراری و ارسال فقط متن** on the source. Upload up to two complete stills and two animated GIFs (8 MiB each, GIFs up to 20 seconds and 240 frames). Each attachment is compared separately. Matching files are omitted, keeping the caption and other files in order. Short MP4 conversions are compared by sampled frames. Larger files pass through this filter. Remove a reference to disable it.
 
-The Eitaayar adapter sends consecutive files with a single caption. Destinations supporting media groups receive consecutive photos and videos in groups of up to ten.
+For **رد کامل پیام استیکر تبلیغاتی**, upload up to three optional static sticker samples per source. A matching sticker suppresses the entire message, including its caption. Ordinary photos bypass those three samples. Replace an upload or check its clear box and save to remove it.
+
+The Eitaayar adapter sends consecutive files with the caption attached to the first file. Only overflow text is sent separately. Eitaayar's sendFile accepts a single file. Other destinations supporting media groups receive consecutive photos and videos in groups of up to ten. Public downloads follow validated byte ranges. For unavailable videos in an album, the account reader checks the group ID and member order before downloading.
 
 Enable **حذف تبلیغات** and **استفاده از هوش مصنوعی** in the copy rule to classify text with a language model. Configure `GEMINI_API_KEY` and `GEMINI_MODEL`, `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`, or `CUSTOM_BASE_URL`, `CUSTOM_API_KEY`, and `CUSTOM_MODEL` in the server's environment. The rule form shows whether a provider is configured. The worker applies the local checks if the provider is unavailable or its daily budget is exhausted.
 
@@ -52,7 +54,7 @@ Upload up to four reference logos in the source's **برندینگ** section. Up
 
 ## Rubika public channels to Eitaa
 
-The existing public watcher polls Rubika using a dedicated normal account through the unofficial RubPy client. The selected Eitaa bot publishes to the destination. Only public channels with readable posts and no detected sharing restriction are supported. The reader checks a recent window of up to 50 posts per poll. It never joins channels automatically.
+The existing public watcher polls Rubika using a dedicated normal account through the unofficial RubPy client. The selected Eitaa bot publishes to the destination. Only public channels with readable posts and no detected sharing restriction are supported. The reader checks a recent window of up to 50 posts per poll. It reuses the channel ID while checking its username and permissions each time. A Rubika rate limit pauses Rubika requests for five minutes. It never joins channels automatically.
 
 Install `requirements-rubika.txt` in the Copylover virtual environment. Set `RUBIKA_READER_SESSION_FILE=/opt/copylover/state/rubika/reader.rp` outside the repository in a private directory accessible to the service user. Run the commands as that user in the Django directory. Enter the phone, code and optional password privately in the terminal. The session grants access to your account. Never share it.
 

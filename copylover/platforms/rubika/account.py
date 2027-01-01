@@ -11,12 +11,15 @@ from unittest.mock import patch
 
 import httpx
 from django.conf import settings
+from django.core.cache import cache
 
 from platforms.base import IncomingMessage, MediaType, PlatformError
 
 
 LOGIN_REQUIRED = "ابتدا مدیر سرور باید وارد حساب خوانندهٔ روبیکا شود."
 LIMIT = 50 * 1024 * 1024
+COOLDOWN = "rubika:cooldown"
+WAIT_MESSAGE = "روبیکا موقتاً درخواست‌ها را محدود کرده است. چند دقیقه دیگر دوباره تلاش می‌کنیم."
 
 
 def session_path():
@@ -96,13 +99,15 @@ def restricted(data):
     )) or data.get("can_forward") is False
 
 
-async def resolve(client, handle):
+async def resolve(client, handle, guid=None):
     handle = handle.removeprefix("@").lower()
     if not re.fullmatch("[a-z0-9_]{1,99}", handle):
         raise PlatformError("نام کاربری عمومی روبیکا را وارد کنید.", code=400)
-    result = (await client.get_object_by_username(handle)).original_update
-    channel = result.get("channel") or {}
-    guid = channel.get("channel_guid")
+    channel = {}
+    if not guid:
+        result = (await client.get_object_by_username(handle)).original_update
+        channel = result.get("channel") or {}
+        guid = channel.get("channel_guid")
     if (not guid or not guid.startswith("c") or restricted(channel)
             or (channel.get("username") or handle).lower().lstrip("@") != handle):
         raise PlatformError("کانال عمومی روبیکا پیدا نشد یا بازنشر آن مجاز نیست.", code=403)
@@ -147,9 +152,9 @@ def incoming(handle, guid, post, since):
     return published, msg
 
 
-async def history(username, since):
+async def history(username, since, guid=None):
     async with reader() as client:
-        guid, latest = await resolve(client, username)
+        guid, latest = await resolve(client, username, guid)
         response = await client.get_messages(guid, str(int(latest) + 1) if latest else "0", 50)
         rows = response.original_update.get("messages")
         if not rows and latest:
@@ -168,16 +173,29 @@ def run(operation, timeout):
     except PlatformError:
         raise
     except Exception as exc:
+        if type(exc).__name__ == "TooRequests":
+            cache.set(COOLDOWN, True, 300)
+            raise PlatformError(WAIT_MESSAGE, code=429, retry_after=300) from None
         raise PlatformError(f"ارتباط با روبیکا ناموفق بود ({type(exc).__name__}).", code=502) from None
 
 
 def read_preview(client, username, since=None):
-    return run(history(username, since), 18)
+    from pipeline.models import PublicReadCursor
+
+    if cache.get(COOLDOWN):
+        raise PlatformError(WAIT_MESSAGE, code=429, retry_after=300)
+    # Avoid rate-limited username lookups. resolve still checks the current
+    # public username and sharing permissions on every read.
+    guid = PublicReadCursor.objects.filter(
+        channel__external_id__iexact=username, channel__source_mode="rubika_account",
+        peer_id__startswith="c",
+    ).values_list("peer_id", flat=True).first()
+    return run(history(username, since, guid), 18)
 
 
 async def _download(handle, guid, mid, kind, output):
     async with reader() as client:
-        if (await resolve(client, handle))[0] != guid:
+        if (await resolve(client, handle, guid))[0] != guid:
             raise PlatformError("کانال روبیکا تغییر کرده است.", code=403)
         response = await client.get_messages_by_id(guid, [str(mid)])
         post = next((p for p in response.original_update.get("messages", [])
@@ -209,4 +227,6 @@ async def _download(handle, guid, mid, kind, output):
 
 
 def download_media(handle, guid, mid, kind, output):
+    if cache.get(COOLDOWN):
+        raise PlatformError(WAIT_MESSAGE, code=429, retry_after=300)
     return run(_download(handle, guid, mid, kind, output), 100)

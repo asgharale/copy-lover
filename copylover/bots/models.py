@@ -167,6 +167,7 @@ class Branding(TimeStampedModel):
     LOGO_FIELDS = ("logo", "logo_2", "logo_3", "logo_4")
     PHOTO_FILTERS = ("caption_photo_1", "caption_photo_2")
     GIF_FILTERS = ("caption_gif_1", "caption_gif_2")
+    STICKER_FILTERS = ("ad_sticker_1", "ad_sticker_2", "ad_sticker_3")
 
     class LogoPosition(models.TextChoices):
         TL = "tl", "بالا چپ"
@@ -181,6 +182,9 @@ class Branding(TimeStampedModel):
     caption_photo_2 = models.ImageField("عکس نمونهٔ ۲", upload_to="caption_refs/", blank=True)
     caption_gif_1 = models.ImageField("گیف نمونهٔ ۱", upload_to="caption_refs/", blank=True)
     caption_gif_2 = models.ImageField("گیف نمونهٔ ۲", upload_to="caption_refs/", blank=True)
+    ad_sticker_1 = models.ImageField("استیکر تبلیغاتی ۱", upload_to="caption_refs/", blank=True, null=True)
+    ad_sticker_2 = models.ImageField("استیکر تبلیغاتی ۲", upload_to="caption_refs/", blank=True, null=True)
+    ad_sticker_3 = models.ImageField("استیکر تبلیغاتی ۳", upload_to="caption_refs/", blank=True, null=True)
     logo = models.ImageField("لوگو", upload_to="logos/", blank=True)
     logo_2 = models.ImageField("لوگوی مرجع ۲", upload_to="logos/", blank=True)
     logo_3 = models.ImageField("لوگوی مرجع ۳", upload_to="logos/", blank=True)

@@ -75,7 +75,7 @@ class PublicWatchCommand(BaseCommand):
                                 warning = preview_error(mode, error)
                                 errors = True
                                 self.stderr.write(f"{channel.external_id}: {error}")
-                                if error.code == 429:
+                                if error.code == 429 and mode != Channel.SourceMode.RUBIKA_ACCOUNT:
                                     wait = max(wait, error.retry_after or 60)
                                     break
                             finally:

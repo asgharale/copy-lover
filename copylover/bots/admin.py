@@ -103,7 +103,7 @@ class BotAdmin(OwnerScopedAdmin):
 class BrandingForm(forms.ModelForm):
     def clean(self):
         data = super().clean()
-        for field in Branding.PHOTO_FILTERS + Branding.GIF_FILTERS:
+        for field in Branding.PHOTO_FILTERS + Branding.GIF_FILTERS + Branding.STICKER_FILTERS:
             upload = data.get(field)
             if not upload or field not in self.changed_data:
                 continue
@@ -117,6 +117,10 @@ class BrandingForm(forms.ModelForm):
     class Meta:
         model = Branding
         fields = "__all__"
+        labels = {"caption_photo_1": "استیکر ثابت یا عکس ۱", "caption_photo_2": "استیکر ثابت یا عکس ۲"}
+        widgets = {name: forms.ClearableFileInput(attrs={"accept": "image/gif" if name in Branding.GIF_FILTERS
+                                                         else "image/png,image/webp,image/jpeg"})
+                   for name in Branding.PHOTO_FILTERS + Branding.GIF_FILTERS + Branding.STICKER_FILTERS}
         help_texts = {
             "logo": "در مبدأ، فایل مرجع برای تشخیص لوگو. در مقصد، لوگویی که روی عکس منتشر می‌شود.",
             "apply_logo": "در مقصد، لوگوهای پیدا‌شده را جایگزین می‌کند. در عکس بدون تطابق، لوگو در جای انتخابی درج می‌شود.",
@@ -131,8 +135,13 @@ class BrandingInline(StackedInline):
     max_num = 1
     verbose_name_plural = "رسانه و امضای کانال"
     fieldsets = (
+        ("کانال مبدأ · رد کامل پیام استیکر تبلیغاتی", {
+            "description": "تا سه نمونهٔ اختیاری از استیکر ثابت بگذارید. فقط استیکرها بررسی می‌شوند. در صورت تطابق، حتی متن هم ارسال نمی‌شود. "
+                           "برای حذف، گزینهٔ پاک کردن را بزنید و ذخیره کنید. برای جایگزینی، فایل جدید انتخاب کنید.",
+            "fields": Branding.STICKER_FILTERS,
+        }),
         ("کانال مبدأ · حذف فایل تکراری و ارسال فقط متن", {
-            "description": "خودِ عکس یا گیف کامل لوگو را بارگذاری کنید، نه برش لوگو. حداکثر دو عکس و دو گیف، هر فایل تا ۸ مگابایت. "
+            "description": "دو استیکر ثابت یا عکس کامل و دو گیف، هر فایل تا ۸ مگابایت. برای تعویض، فایل جدید انتخاب کنید و ذخیره کنید. "
                            "در آلبوم فقط موارد مطابق حذف می‌شوند. اگر چیزی باقی نماند و پیام متن نداشته باشد، ارسال نمی‌شود. "
                            "برای غیرفعال کردن، نمونه‌ها را پاک کنید. برای حفظ سایر عکس‌ها و فیلم‌ها، نوع پیام قانون را «همه» بگذارید.",
             "fields": (Branding.PHOTO_FILTERS, Branding.GIF_FILTERS),
@@ -323,9 +332,21 @@ class ChannelAdmin(OwnerScopedAdmin):
         changed = sum(channel.set_watching(False) for channel in queryset)
         self.message_user(request, f"پایش {changed} کانال متوقف شد.")
 
-    @admin.action(description="دریافت عنوان/شناسه از پلتفرم و بررسی دسترسی ربات")
+    @admin.action(permissions=["change"], description="بررسی اتصال مبدأ یا دریافت مشخصات کانال از ربات")
     def sync_from_platform(self, request, queryset):
-        for ch in queryset.select_related("bot").filter(source_mode=Channel.SourceMode.BOT):
+        for ch in queryset.select_related("bot"):
+            if ch.source_mode in PREVIEWS:
+                try:
+                    validate_preview(ch.source_mode, ch.external_id)
+                except ValidationError as exc:
+                    self.message_user(request, f"{ch}: {exc.messages[0]}", messages.ERROR)
+                else:
+                    Channel.objects.filter(pk=ch.pk, external_id=ch.external_id,
+                                           source_mode=ch.source_mode).update(watch_warning="")
+                    self.message_user(request, f"{ch}: خواندن مبدأ موفق بود. دسترسی ارسال به مقصد جداست.")
+                continue
+            if ch.source_mode != Channel.SourceMode.BOT:
+                continue
             try:
                 info = get_client(ch.bot.platform, ch.bot.token).get_chat(ch.external_id)
             except PlatformError as e:

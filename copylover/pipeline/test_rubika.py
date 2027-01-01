@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from asgiref.sync import async_to_sync
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -14,6 +15,7 @@ from bots.models import Bot, Channel
 from bots.public_sources import validate_preview
 from pipeline.context import Context
 from pipeline.management.commands.watch_public_channels import poll_rubika
+from pipeline.models import PublicReadCursor
 from pipeline.steps.publish import publish
 from platforms.base import MediaType, PlatformError, SentMessage
 from platforms.rubika import account
@@ -64,6 +66,33 @@ class RubikaTests(TestCase):
             queue.assert_called_once()
             self.assertEqual(queue.call_args.args[1].message_id, "124")
             self.assertEqual(queue.call_args.args[1].text, "خبر ✅")
+
+    def test_known_channel_avoids_username_search_but_checks_identity(self):
+        PublicReadCursor.objects.create(channel=self.src, peer_id="c1", last_post_at=self.now,
+                                        watch_started_at=self.now)
+        with patch.object(account, "history", new=AsyncMock(return_value=("c1", []))) as history:
+            account.read_preview(None, "@newstimer_ir")
+            history.assert_awaited_once_with("@newstimer_ir", None, "c1")
+        api = AsyncMock()
+        channel = {"channel_guid": "c1", "username": "NEWSTiMER_iR"}
+        api.get_channel_info.return_value = SimpleNamespace(original_update={"channel": channel})
+        self.assertEqual(async_to_sync(account.resolve)(api, "@newstimer_ir", "c1"), ("c1", None))
+        for change in ({"username": "wrong"}, {"username": ""}, {"is_protected": True}):
+            with patch.dict(channel, change), self.assertRaises(PlatformError):
+                async_to_sync(account.resolve)(api, "@newstimer_ir", "c1")
+        api.get_object_by_username.assert_not_awaited()
+
+    def test_rate_limit_stops_further_requests_and_shows_persian_warning(self):
+        class TooRequests(Exception):
+            pass
+
+        self.addCleanup(cache.delete, account.COOLDOWN)
+        with patch.object(account, "history", new=AsyncMock(side_effect=TooRequests)) as history:
+            for _ in range(2):
+                with self.assertRaisesRegex(PlatformError, "محدود") as exc:
+                    account.read_preview(None, self.src.external_id)
+                self.assertEqual(exc.exception.code, 429)
+            history.assert_awaited_once()
 
     def test_filtered_posts(self):
         self.assertIsNone(account.incoming("news", "c1", self.post, self.now))

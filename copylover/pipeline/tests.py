@@ -75,6 +75,71 @@ class ChannelAnalysisTests(TestCase):
             append_images=[Image.new("RGB", (64, 64), end)])
         return buf.getvalue()
 
+    def test_pin_notices_only(self):
+        msg = IncomingMessage("eitaa", "news", "channel", "1")
+        for mode in ("all", "clean_text"):
+            self.rule.mode = mode
+            for msg.text in ("سنجاق پیغام", "📌 پیام سنجاق شد.", "پیام فلان سنجاق شد", "پیامی را سنجاق کرد"):
+                with self.assertRaisesRegex(Skip, "pin_notice"):
+                    filters.run(Context(self.rule, msg))
+            msg.text = "چرا پیام سنجاق شد؟ متن کامل خبر"
+            filters.run(Context(self.rule, msg))
+
+    def test_customer_can_replace_and_clear_all_seven_files(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        call_command("setup_groups", verbosity=0)
+        user = self.source.owner
+        user.is_staff = True
+        user.save()
+        user.groups.add(Group.objects.get(name="customers"))
+        self.client.force_login(user)
+        url = reverse("admin:bots_channel_change", args=[self.source.pk])
+        data = {"title": self.source.title, "bot": self.source.bot_id, "external_id": self.source.external_id,
+                "source_mode": "bot", "branding-TOTAL_FORMS": 1, "branding-INITIAL_FORMS": 0,
+                "branding-0-logo_position": "br", "delivery_enabled": "on"}
+        for prefix in ("signature_patterns", "keywords", "adkeyword_set"):
+            data.update({prefix + "-TOTAL_FORMS": 0, prefix + "-INITIAL_FORMS": 0})
+        slots = Branding.STICKER_FILTERS + Branding.PHOTO_FILTERS + Branding.GIF_FILTERS
+        for color in ("blue", "green"):
+            still = png(Image.new("RGB", (64, 64), color))
+            uploads = {"branding-0-" + name: (SimpleUploadedFile("clip.gif", self.animation(color))
+                       if name in Branding.GIF_FILTERS else SimpleUploadedFile("still.png", still)) for name in slots}
+            self.assertEqual(self.client.post(url, {**data, **uploads}).status_code, 302)
+            brand = Branding.objects.get(channel=self.source)
+            data.update({"branding-INITIAL_FORMS": 1, "branding-0-id": brand.pk})
+            page = self.client.get(url)
+            for name in slots:
+                self.assertContains(page, f"branding-0-{name}-clear")
+                self.assertEqual(getattr(brand, name).read(), self.animation(color) if name in Branding.GIF_FILTERS else still)
+        self.assertEqual(self.client.post(url, {**data, **{f"branding-0-{n}-clear": "on" for n in slots}}).status_code, 302)
+        brand.refresh_from_db()
+        self.assertFalse(any(getattr(brand, n) for n in slots))
+
+    def test_sticker_block_checks_only_stickers_and_precedes_caption_only(self):
+        data = png(Image.new("RGB", (60, 60), "red"))
+        brand = Branding.objects.create(channel=self.source, ad_sticker_3=ContentFile(data, "ad.png"))
+        msg = IncomingMessage("eitaa", "news", "channel", "41", text="خبر", media_type=MediaType.PHOTO,
+                              media_file_id="public", source_mode="eitaa_public", media_file_name="photo.jpg")
+        api = Mock(caption_limit=1024, text_limit=4096)
+        api.send_media.return_value = SentMessage("1")
+        with (patch("pipeline.steps.publish.get_client", return_value=api),
+              patch("platforms.eitaa.public_preview.download_media", return_value=data)):
+            self.assertTrue(publish(Context(self.rule, msg)).has_media)
+            msg.media_file_name = "sticker.webp"
+            brand.caption_photo_2 = ContentFile(data, "keep-text.png")
+            brand.save()
+            for self.rule.mode in ("all", "clean_text"):
+                with self.assertRaisesRegex(Skip, "ad_sticker"):
+                    publish(Context(self.rule, msg))
+            api.send_text.assert_not_called()
+            api.send_media.assert_called_once()
+            brand.ad_sticker_3 = None
+            brand.save()
+            self.rule.mode = "all"
+            publish(Context(self.rule, msg))
+            api.send_text.assert_called_once_with(self.destination.external_id, "خبر")
+
     def test_reference_fields_and_validation(self):
         from bots.admin import BrandingForm
         from django.core.files.uploadedfile import SimpleUploadedFile

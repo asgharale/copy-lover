@@ -41,6 +41,8 @@ def _attachments(post):
                 continue  # the wrapper background is only a poster
             gif = "etme_widget_message_gif_wrap" in node.get("class", [])
             kind, filename = (MediaType.ANIMATION, "animation.gif") if gif else (MediaType.PHOTO, "photo.jpg")
+            if "etme_widget_message_sticker_wrap" in node.get("class", []):
+                filename = "sticker.webp"
             candidates = [node, *node.select("img, [style*=background-image]")]
         url = next((url for el in candidates for key in ("src", "data-src")
                     if (url := _media_url(el.get(key)))), None)
@@ -83,7 +85,8 @@ def parse_preview(html, handle, since=None):
         text = message_text.get_text().strip() if message_text else ""
         items = _attachments(post)
         if not items and post.select_one(".message_media_not_supported, .etme_widget_message_sticker_wrap"):
-            items = [{"media_type": MediaType.UNSUPPORTED}]
+            sticker = post.select_one(".etme_widget_message_sticker_wrap")
+            items = [{"media_type": MediaType.UNSUPPORTED, "file_name": "sticker.webp" if sticker else None}]
         if not text and not items:
             continue
         first = items[0] if items else {}

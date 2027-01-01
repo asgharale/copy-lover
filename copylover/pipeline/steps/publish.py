@@ -47,6 +47,11 @@ def _caption_only(ctx, client, chat):
     return _send_text(client, chat, ctx.text)
 
 
+def _is_sticker(msg, filename):
+    # Only these adapters assign the name from actual sticker metadata.
+    return msg.source_mode in ("eitaa_public", "rubika_account") and filename in ("sticker.png", "sticker.webp")
+
+
 def _batches(items, can_album):
     batch = []
     for item in items:
@@ -64,19 +69,30 @@ def _batches(items, can_album):
 
 def _publish_album_files(ctx, client, chat, stack) -> Published:
     items = []
+    reader_ids = {}
+    if ctx.msg.source_mode == "eitaa_public" and any(
+            not it.get("file_id") and it["media_type"] == MediaType.VIDEO for it in ctx.msg.album):
+        from platforms.eitaa import account
+        if account.enabled(ctx.rule.source):
+            reader_ids = async_to_sync(account.album_ids)(ctx.rule.source, ctx.msg.message_id, ctx.msg.album)
     for index, it in enumerate(ctx.msg.album, start=1):
         mt = MediaType(it["media_type"])
-        file = prepare_item(ctx, client, mt, it["file_id"], index, stack)
+        name = it.get("file_name")
+        stream = None
+        if index in reader_ids:
+            stream = stack.enter_context(TemporaryFile())
+            mt, name = async_to_sync(account.download)(ctx.rule.source, reader_ids[index], stream)
+        file = prepare_item(ctx, client, mt, it["file_id"], index, stack, stream,
+                            sticker=_is_sticker(ctx.msg, name))
         if file is not None:
-            items.append(MediaItem(mt, file, it.get("file_name")))
+            items.append(MediaItem(mt, file, name))
     if not items:
         if ctx.msg.source_mode == "eitaa_public" and any(
                 it["media_type"] == MediaType.VIDEO and not it["file_id"] for it in ctx.msg.album):
             raise Skip("eitaa_media_unavailable")
         return _caption_only(ctx, client, chat)
     text = ctx.text
-    inline = len(text) <= client.caption_limit
-    caption = text if inline else ""
+    caption, *rest = split_text(text, client.caption_limit)
     first_id = ""
     delivered = 0
     try:
@@ -89,9 +105,8 @@ def _publish_album_files(ctx, client, chat, stack) -> Published:
                 sent = client.send_album(chat, batch, batch_caption)
             first_id = first_id or sent[0].message_id
             delivered += len(batch)
-        if text and not inline:
-            for p in split_text(text, client.text_limit):
-                client.send_text(chat, p)
+        for part in rest:
+            client.send_text(chat, part)
     except PlatformError as exc:
         if delivered:
             # Retrying the whole job would duplicate delivered files.
@@ -111,7 +126,10 @@ def publish(ctx) -> Published:
         with ExitStack() as stack:
             return _publish_album_files(ctx, client, chat, stack)
 
-    if text_only or msg.media_type == MediaType.NONE:
+    branding = getattr(ctx.rule.source, "branding", None)
+    check_sticker = (_is_sticker(msg, msg.media_file_name) and branding
+                     and any(getattr(branding, name) for name in branding.STICKER_FILTERS))
+    if (text_only and not check_sticker) or msg.media_type == MediaType.NONE:
         return _send_text(client, chat, text)
 
     if msg.source_mode == "rubika_account":
@@ -120,21 +138,33 @@ def publish(ctx) -> Published:
             download_media(ctx.rule.source.external_id, msg.chat_id, msg.media_file_id, msg.media_type, stream)
             return _publish_single(ctx, client, chat, stream)
 
-    if (msg.source_mode == "eitaa_public" and not msg.media_file_id
-            and msg.media_type in (MediaType.VIDEO, MediaType.UNSUPPORTED)):
+    if msg.source_mode == "eitaa_public" and msg.media_type in (MediaType.VIDEO, MediaType.UNSUPPORTED):
         from platforms.eitaa import account
-        if not account.enabled(ctx.rule.source):
-            raise Skip("eitaa_media_unavailable")
+        from platforms.eitaa.public_preview import download_media
         with TemporaryFile() as stream:
-            msg.media_type, msg.media_file_name = async_to_sync(account.download)(
-                ctx.rule.source, msg.message_id, stream)
+            if msg.media_file_id:
+                try:
+                    download_media(msg.media_file_id, output=stream)
+                except PlatformError as error:
+                    if error.code not in (404, 410, 502) or not account.enabled(ctx.rule.source):
+                        raise
+                    stream.seek(0)
+                    stream.truncate()
+                else:
+                    return _publish_single(ctx, client, chat, stream)
+            if not account.enabled(ctx.rule.source):
+                raise Skip("eitaa_media_unavailable")
+            msg.media_type, msg.media_file_name = async_to_sync(account.download)(ctx.rule.source, msg.message_id, stream)
             return _publish_single(ctx, client, chat, stream)
     return _publish_single(ctx, client, chat)
 
 
 def _publish_single(ctx, client, chat, reader_file=None):
     msg, text = ctx.msg, ctx.text
-    file = prepare_item(ctx, client, msg.media_type, msg.media_file_id, reader_file=reader_file)
+    file = prepare_item(ctx, client, msg.media_type, msg.media_file_id, reader_file=reader_file,
+                        sticker=_is_sticker(msg, msg.media_file_name))
+    if ctx.rule.mode == CopyRule.Mode.CLEAN_TEXT:
+        return _send_text(client, chat, text)
     if file is None:
         return _caption_only(ctx, client, chat)
     if len(text) <= client.caption_limit:
