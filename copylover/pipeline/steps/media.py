@@ -1,7 +1,6 @@
 import io
 import logging
 from tempfile import TemporaryFile
-from typing import BinaryIO
 
 from asgiref.sync import async_to_sync
 from PIL import Image, ImageOps
@@ -14,24 +13,34 @@ from platforms.registry import get_client
 log = logging.getLogger(__name__)
 
 
-def apply_logo(image_bytes: bytes, logo_file: str | BinaryIO | None, position: str,
-               scale: float = 0.18, margin: float = 0.025, *, matches=()) -> bytes:
+def _read_logo(field, size):
+    with field.storage.open(field.name, "rb") as file, Image.open(file) as image:
+        image.thumbnail((size, size), Image.Resampling.LANCZOS)
+        ImageOps.exif_transpose(image, in_place=True)
+        logo = image.convert("RGBA")
+        bounds = logo.getchannel("A").point(lambda v: 255 if v >= 16 else 0).getbbox()
+        return logo.crop(bounds) if bounds else logo
+
+
+def apply_logo(image_bytes, branding, matches, masks, scale=0.18, margin=0.025):
     with Image.open(io.BytesIO(image_bytes)) as image:
         ImageOps.exif_transpose(image, in_place=True)
         base = image.convert("RGB")
-    logo = None
-    if logo_file is not None:
-        with Image.open(logo_file) as image:
-            ImageOps.exif_transpose(image, in_place=True)
-            logo = image.convert("RGBA")
-    replaced = False
     if matches:
         from intelligence.logos import replace_logos
 
-        replaced = replace_logos(base, logo, matches)
-    if not replaced and logo is None:
-        return image_bytes
-    if not replaced:
+        replacements = {}
+        if branding:
+            files = dict(branding.logo_references())
+            for match in matches:
+                slot = match["slot"]
+                if slot in files:
+                    replacements[slot] = _read_logo(files[slot], max(match["box"][2:]))
+        if not replace_logos(base, replacements, matches, masks=masks):
+            return image_bytes
+    else:
+        logo = _read_logo(branding.logo, max(1, int(base.width * scale), base.height))
+        position = branding.logo_position
         logo = ImageOps.contain(logo, (max(1, int(base.width * scale)), base.height), Image.Resampling.LANCZOS)
         w, h = logo.size
         m = int(base.width * margin)
@@ -58,8 +67,7 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
     is_photo = media_type == MediaType.PHOTO and not sticker
     action = rule.logo_action
     explicit = is_photo and action in (rule.LogoAction.REMOVE, rule.LogoAction.REPLACE)
-    wants_logo = bool(is_photo and action == rule.LogoAction.DEFAULT
-                      and branding and branding.apply_logo and branding.logo)
+    wants_logo = bool(is_photo and action == rule.LogoAction.DEFAULT and branding and branding.apply_logo)
     source_branding = getattr(src, "branding", None)
     references = (list(source_branding.logo_references())
                   if source_branding and is_photo and action != rule.LogoAction.KEEP else [])
@@ -127,27 +135,26 @@ def prepare_item(ctx, dest_client, media_type: MediaType, file_id: str, image_in
                 raise Skip("ad_sticker")
             return None
     matches = []
+    masks = {}
     if references:
         try:
             from intelligence.logos import find_logos
 
-            matches = find_logos(data, references)
-            ctx.logo_matches.extend({"image": image_index, **match} for match in matches)
+            matches = find_logos(data, references, masks=masks)
         except Exception:
             if explicit:
                 raise
             log.exception("Logo detection failed")
-    modified = wants_logo or (explicit and bool(matches))
-    if modified and action == rule.LogoAction.REMOVE:
-        data = apply_logo(data, None, "", matches=matches)
-    elif modified:
+    modified = bool(matches and (explicit or wants_logo)) or bool(wants_logo and branding.logo)
+    if modified:
         try:
-            with branding.logo.storage.open(branding.logo.name, "rb") as logo:
-                data = apply_logo(data, logo, branding.logo_position, matches=matches)
+            destination = None if action == rule.LogoAction.REMOVE else branding
+            data = apply_logo(data, destination, matches, masks)
         except Exception:
             if explicit:
                 raise
             log.exception("logo overlay failed; sending original image")
+    ctx.logo_matches.extend({"image": image_index, **match} for match in matches)
     if same_bot and not modified:
         return file_id
     if output is not None:

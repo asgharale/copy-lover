@@ -26,7 +26,9 @@ def _trim_banner(logo):
 
 def _match(photo, reference):
     alpha = reference.getchannel("A")
-    bounds = alpha.point(lambda value: 255 if value >= 128 else 0).getbbox()
+    # A translucent watermark may have no fully opaque pixels.
+    threshold = max(1, (alpha.getextrema()[1] + 1) // 2)
+    bounds = alpha.point(lambda value: 255 if value >= threshold else 0).getbbox()
     if not bounds:
         return None
     reference = reference.crop(bounds)
@@ -38,41 +40,62 @@ def _match(photo, reference):
         return None
 
     # A small scale error can shift the lettering at either end of a long banner.
-    step = 1.03 if width >= 3 * height else 1.12
+    step = 1.03 if width >= 2.5 * height else 1.12
     scale_count = max(1, int(np.ceil(np.log(max_scale / min_scale) / np.log(step))) + 1)
     scales = np.geomspace(min_scale, max_scale, scale_count)
     if min_scale <= 1 <= max_scale:
         scales = [1, *scales]
+    gray = np.asarray(reference.convert("L"))
+    opacity = np.asarray(reference.getchannel("A"))
+    opaque = opacity.min() >= threshold
     best = None
-    for scale in scales:
-        size = min(photo_width, round(width * scale)), min(photo_height, round(height * scale))
-        resized = reference.resize(size, Image.Resampling.LANCZOS)
-        template = np.asarray(resized.convert("L"))
-        mask = np.asarray(resized.getchannel("A")) >= 128
-        pixels = template[mask]
+
+    def search(size, region, left=0, top=0):
+        nonlocal best
+        if size[0] > region.shape[1] or size[1] > region.shape[0]:
+            return
+        template = cv2.resize(gray, size, interpolation=cv2.INTER_AREA)
+        mask = None if opaque else cv2.resize(opacity, size, interpolation=cv2.INTER_AREA) >= threshold
+        pixels = template if opaque else template[mask]
         if pixels.size < MIN_LOGO_SIZE ** 2 // 4:
-            continue
-        mask_arg = None if mask.all() else mask.astype(np.uint8)
+            return
+        mask_arg = None if opaque else mask.astype(np.uint8)
         if pixels.std() < 8:
-            if mask.mean() > 0.9:
-                continue
+            if opaque or mask.mean() > 0.9:
+                return
             # A flat-color watermark can still be recognized by its silhouette.
             template = mask.astype(np.uint8) * 255
             if pixels.mean() < 128:
                 template = 255 - template
             mask_arg = None
-        scores = cv2.matchTemplate(photo, template, cv2.TM_CCOEFF_NORMED, mask=mask_arg)
+        scores = cv2.matchTemplate(region, template, cv2.TM_CCOEFF_NORMED, mask=mask_arg)
         np.nan_to_num(scores, copy=False, nan=-1, posinf=-1, neginf=-1)
         scores[scores > 1.001] = -1
         _, score, _, (x, y) = cv2.minMaxLoc(scores)
-        if score >= MATCH_THRESHOLD and (best is None or score > best["score"]):
-            best = {"score": min(1.0, score), "box": (x, y, *size)}
-            if score >= 0.98:
-                break
-    return best
+        if score >= 0.55 and (best is None or score > best["score"]):
+            best = {"score": min(1.0, score), "box": (x + left, y + top, *size), "mask": mask}
+
+    for scale in scales:
+        search((round(width * scale), round(height * scale)), photo)
+        if best and best["score"] >= 0.99:
+            return best
+
+    # Refine only around the strongest candidate. A few pixels of scale error
+    # can both hide a valid match and leave a dark edge after inpainting.
+    if best:
+        x, y, w, h = best["box"]
+        span = max(w, h)
+        radius = max(2, round(span * (step - 1) * 0.7))
+        left, top = max(0, x - radius), max(0, y - radius)
+        region = photo[top:y + h + radius, left:x + w + radius]
+        for side in range(span - radius, span + radius + 1):
+            scale = side / max(width, height)
+            if min_scale <= scale <= max_scale:
+                search((round(width * scale), round(height * scale)), region, left, top)
+    return best if best and best["score"] >= MATCH_THRESHOLD else None
 
 
-def find_logos(photo_bytes, references):
+def find_logos(photo_bytes, references, *, masks=None):
     """Find uploaded logo artwork in a photo and return boxes in original image pixels."""
     with Image.open(io.BytesIO(photo_bytes)) as image:
         ImageOps.exif_transpose(image, in_place=True)
@@ -86,15 +109,18 @@ def find_logos(photo_bytes, references):
     for slot, reference in references:
         try:
             with reference.storage.open(reference.name, "rb") as file, Image.open(file) as image:
-                logo = ImageOps.exif_transpose(image).convert("RGBA")
+                image.thumbnail((PHOTO_LIMIT, PHOTO_LIMIT), Image.Resampling.LANCZOS)
+                ImageOps.exif_transpose(image, in_place=True)
+                logo = image.convert("RGBA")
             logo = _trim_banner(logo)
-            logo.thumbnail((PHOTO_LIMIT, PHOTO_LIMIT), Image.Resampling.LANCZOS)
             match = _match(photo, logo)
         except (OSError, ValueError, Image.DecompressionBombError, cv2.error):
             log.warning("Unable to read or match source logo slot %s", slot, exc_info=True)
             continue
         if match:
             x, y, width, height = match["box"]
+            if masks is not None and match["mask"] is not None:
+                masks[slot] = match["mask"].astype(np.uint8) * 255
             matches.append({
                 "slot": slot,
                 "score": round(match["score"], 3),
@@ -111,8 +137,8 @@ def _overlaps(box, previous):
     return overlap >= min((x2 - x1) * (y2 - y1), (right - left) * (bottom - top)) / 2
 
 
-def replace_logos(photo, logo, matches):
-    """Reconstruct the background, then optionally place the destination logo."""
+def replace_logos(photo, replacements, matches, *, masks=None):
+    """Repair each region once, then overlay only its numbered replacement."""
     boxes = []
     # A small emblem can score higher than the complete banner containing it.
     def priority(match):
@@ -122,11 +148,15 @@ def replace_logos(photo, logo, matches):
     for match in sorted(matches, key=priority, reverse=True):
         x, y, width, height = match["box"]
         box = (max(0, x), max(0, y), min(photo.width, x + width), min(photo.height, y + height))
-        if box[0] < box[2] and box[1] < box[3] and not any(_overlaps(box, other) for other in boxes):
-            boxes.append(box)
+        if box[0] >= box[2] or box[1] >= box[3]:
+            continue
+        if any(_overlaps(box, other) for other, _ in boxes):
+            match["action"] = "overlap"
+            continue
+        boxes.append((box, match))
 
     replaced = []
-    for x1, y1, x2, y2 in boxes:
+    for (x1, y1, x2, y2), match in boxes:
         width, height = x2 - x1, y2 - y1
         padding = max(4, min(width, height) // 6)
         left, top = max(0, x1 - padding), max(0, y1 - padding)
@@ -138,17 +168,34 @@ def replace_logos(photo, logo, matches):
                int(np.ceil((x2 - left) * sx)), int(np.ceil((y2 - top) * sy)))
         a, b, c, d = box
         mask = np.zeros((region.height, region.width), dtype=np.uint8)
-        mask[b:d, a:c] = 255
+        shape = (masks or {}).get(match["slot"])
+        if shape is None:
+            mask[b:d, a:c] = 255
+        else:
+            mask[b:d, a:c] = cv2.resize(shape, (c - a, d - b), interpolation=cv2.INTER_NEAREST)
+        # Cover antialiasing and JPEG edges without wiping transparent corners.
+        mask = cv2.dilate(mask, np.ones((5, 5), np.uint8))
         if mask.all():
             continue
-        filled = Image.fromarray(cv2.inpaint(np.asarray(region), mask, 3, cv2.INPAINT_TELEA))
-        patch = filled.crop(box).resize((width, height), Image.Resampling.BICUBIC)
-        photo.paste(patch, (x1, y1))
-        replaced.append((x1, y1, width, height))
+        pixels = np.asarray(region)
+        surroundings = pixels[mask == 0]
+        if surroundings.std(axis=0).max() < 4:
+            # JPEG ringing around a banner can tint an otherwise flat background.
+            color = tuple(int(v) for v in np.median(surroundings, axis=0))
+            filled = Image.new("RGB", region.size, color)
+        else:
+            filled = Image.fromarray(cv2.inpaint(pixels, mask, 3, cv2.INPAINT_NS))
+        size = (right - left, bottom - top)
+        photo.paste(filled.resize(size, Image.Resampling.BICUBIC), (left, top),
+                    Image.fromarray(mask).resize(size, Image.Resampling.BILINEAR))
+        replaced.append((match, x1, y1, width, height))
 
-    if logo is None:
-        return bool(replaced)
-    for x, y, width, height in replaced:
+    for match, x, y, width, height in replaced:
+        logo = replacements.get(match["slot"])
+        if logo is None:
+            match["action"] = "removed"
+            continue
         fitted = ImageOps.contain(logo, (width, height), Image.Resampling.LANCZOS)
         photo.paste(fitted, (x + (width - fitted.width) // 2, y + (height - fitted.height) // 2), fitted)
+        match["action"] = "replaced"
     return bool(replaced)

@@ -234,9 +234,10 @@ class ChannelAnalysisTests(TestCase):
         from intelligence.logos import replace_logos
         photo = Image.new("RGB", (240, 100), "white")
         ImageDraw.Draw(photo).rectangle((20, 30, 219, 69), fill="black")
-        matches = [{"score": .95, "box": [20, 30, 40, 40]},
-                   {"score": .92, "box": [20, 30, 200, 40]}]
-        self.assertTrue(replace_logos(photo, Image.new("RGBA", (40, 40), "red"), matches))
+        matches = [{"slot": 1, "score": .95, "box": [20, 30, 40, 40]},
+                   {"slot": 2, "score": .92, "box": [20, 30, 200, 40]}]
+        logos = {1: Image.new("RGBA", (40, 40), "blue"), 2: Image.new("RGBA", (40, 40), "red")}
+        self.assertTrue(replace_logos(photo, logos, matches))
         self.assertEqual(photo.getpixel((120, 50)), (255, 0, 0))
         self.assertGreater(photo.getpixel((190, 50))[0], 230)
 
@@ -653,6 +654,94 @@ class ChannelAnalysisTests(TestCase):
                     self.assertAlmostEqual(actual, expected, delta=20)
             ctx.rule.logo_action = CopyRule.LogoAction.KEEP
             self.assertEqual(prepare_item(ctx, Mock(), MediaType.PHOTO, "photo"), png(photo))
+
+    def test_four_numbered_logos_match_by_slot_even_with_empty_destination(self):
+        colors = [(220, 30, 50), (20, 195, 60), (40, 50, 220), (225, 175, 10)]
+        background = (182, 180, 181)
+        photo = Image.new("RGB", (340, 180), background)
+        src, dst = {}, {}
+        for i, field in enumerate(Branding.LOGO_FIELDS):
+            ref = Image.new("RGB", (56, 56), "#242424")
+            x, y = 6 + 25 * (i % 2), 6 + 25 * (i // 2)
+            ImageDraw.Draw(ref).ellipse((x, y, x + 17, y + 17), fill="white")
+            photo.paste(ref, (20 + i * 80, 60))
+            src[field] = ContentFile(png(ref), f"source-{i}.png")
+            dst[field] = ContentFile(png(Image.new("RGB", ref.size, colors[i])), f"dest-{i}.png")
+        Branding.objects.create(channel=self.source, **src)
+        Branding.objects.create(channel=self.destination, **dst)
+        rule = CopyRule.objects.select_related("source__branding", "destination__branding").get(pk=self.rule.pk)
+        rule.logo_action = CopyRule.LogoAction.REPLACE
+        msg = IncomingMessage("eitaa", "news", "channel", "12", media_type=MediaType.PHOTO, source_mode="eitaa_public")
+
+        def check(expected):
+            rule.full_clean()
+            ctx = Context(rule, msg)
+            with patch("platforms.eitaa.public_preview.download_media", return_value=png(photo)):
+                data = prepare_item(ctx, Mock(), MediaType.PHOTO, "photo")
+            with Image.open(BytesIO(data)) as result:
+                for i, color in enumerate(expected):
+                    for actual, target in zip(result.getpixel((48 + i * 80, 88)), color):
+                        self.assertAlmostEqual(actual, target, delta=12)
+            self.assertEqual([m["slot"] for m in ctx.logo_matches], [1, 2, 3, 4])
+            return MessageLog(logo_matches=ctx.logo_matches).logo_report()
+
+        check(colors)
+        rule.destination.branding.logo = None
+        rule.destination.branding.logo_3 = None
+        report = check([background, colors[1], background, colors[3]])
+        self.assertIn("لوگوی 3 مبدأ پاک شد", report)
+        self.assertIn("با لوگوی 4 مقصد جایگزین شد", report)
+        rule.destination.branding.apply_logo = True
+        rule.logo_action = CopyRule.LogoAction.DEFAULT
+        check([background, colors[1], background, colors[3]])
+        rule.logo_action = CopyRule.LogoAction.REMOVE
+        check([background] * 4)
+
+    def test_compressed_banner_refines_position_and_ignores_unmatched_photo(self):
+        from intelligence.logos import find_logos
+
+        ref = Image.new("RGB", (640, 234), "#172844")
+        draw = ImageDraw.Draw(ref)
+        draw.ellipse((20, 16, 220, 216), fill="white")
+        for x in range(252, 605, 24):
+            draw.rectangle((x, 45, x + 10, 168), fill="#ececec")
+        brand = Branding.objects.create(channel=self.source, logo_4=ContentFile(png(ref), "banner.png"))
+        photo = Image.new("RGB", (610, 145), "#c6d2ce")
+        photo.paste(ref.resize((260, 95), Image.Resampling.LANCZOS), (25, 19))
+        buf = BytesIO()
+        photo.save(buf, "JPEG", quality=81)
+        match, = find_logos(buf.getvalue(), brand.logo_references())
+        self.assertEqual(match["slot"], 4)
+        self.assertEqual(match["box"], [25, 19, 260, 95])
+
+        self.rule.logo_action = CopyRule.LogoAction.REPLACE
+        self.rule.full_clean()
+        raw = png(Image.new("RGB", (350, 220), "lightblue"))
+        msg = IncomingMessage("eitaa", "news", "channel", "17", media_type=MediaType.PHOTO, source_mode="eitaa_public")
+        with patch("platforms.eitaa.public_preview.download_media", return_value=raw):
+            self.assertEqual(prepare_item(Context(self.rule, msg), Mock(), MediaType.PHOTO, "test"), raw)
+
+    def test_translucent_logo_removal_preserves_transparent_corners(self):
+        ref = Image.new("RGBA", (80, 80))
+        draw = ImageDraw.Draw(ref)
+        draw.ellipse((0, 0, 79, 79), fill=(0, 0, 0, 105))
+        draw.rectangle((24, 20, 47, 58), fill=(255, 255, 255, 105))
+        photo = Image.new("RGB", (260, 190), "#aaaaaa")
+        ImageDraw.Draw(photo).rectangle((64, 48, 73, 57), fill="#0000ff")
+        photo.paste(ref, (64, 48), ref)
+        Branding.objects.create(channel=self.source, logo_4=ContentFile(png(ref), "watermark.png"))
+        Branding.objects.create(channel=self.destination, logo=ContentFile(png(ref), "unrelated.png"))
+        self.rule.logo_action = CopyRule.LogoAction.REPLACE
+        self.rule.full_clean()
+        msg = IncomingMessage("eitaa", "news", "channel", "12", media_type=MediaType.PHOTO, source_mode="eitaa_public")
+        ctx = Context(self.rule, msg)
+        with patch("platforms.eitaa.public_preview.download_media", return_value=png(photo)):
+            data = prepare_item(ctx, Mock(), MediaType.PHOTO, "photo")
+        self.assertEqual([(m["slot"], m["action"]) for m in ctx.logo_matches], [(4, "removed")])
+        with Image.open(BytesIO(data)) as result:
+            red, _, blue = result.getpixel((68, 52))
+            self.assertGreater(blue - red, 150)
+            self.assertAlmostEqual(result.getpixel((101, 88))[0], 170, delta=18)
 
     def test_customer_can_delete_channels_with_logs_only_through_own_cascade(self):
         call_command("setup_groups", verbosity=0)

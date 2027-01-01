@@ -117,13 +117,14 @@ class BrandingForm(forms.ModelForm):
     class Meta:
         model = Branding
         fields = "__all__"
-        labels = {"caption_photo_1": "استیکر ثابت یا عکس ۱", "caption_photo_2": "استیکر ثابت یا عکس ۲"}
+        labels = {"caption_photo_1": "استیکر ثابت یا عکس ۱", "caption_photo_2": "استیکر ثابت یا عکس ۲",
+                  **dict(zip(Branding.LOGO_FIELDS, ("لوگوی ۱", "لوگوی ۲", "لوگوی ۳", "لوگوی ۴")))}
         widgets = {name: forms.ClearableFileInput(attrs={"accept": "image/gif" if name in Branding.GIF_FILTERS
                                                          else "image/png,image/webp,image/jpeg"})
-                   for name in Branding.PHOTO_FILTERS + Branding.GIF_FILTERS + Branding.STICKER_FILTERS}
+                   for name in Branding.PHOTO_FILTERS + Branding.GIF_FILTERS + Branding.STICKER_FILTERS + Branding.LOGO_FIELDS}
         help_texts = {
-            "logo": "در مبدأ، فایل مرجع برای تشخیص لوگو. در مقصد، لوگویی که روی عکس منتشر می‌شود.",
-            "apply_logo": "در مقصد، لوگوهای پیدا‌شده را جایگزین می‌کند. در عکس بدون تطابق، لوگو در جای انتخابی درج می‌شود.",
+            "apply_logo": "فقط در حالت «طبق تنظیمات کانال مقصد» اثر دارد. اگر روشن باشد، جایگزینی هم‌شماره انجام می‌شود. "
+                          "روی عکس بدون تطابق، لوگوی ۱ مقصد در جای انتخابی درج می‌شود، اگر آن را بارگذاری کرده باشید.",
         }
 
 
@@ -148,7 +149,9 @@ class BrandingInline(StackedInline):
             "fields": (Branding.PHOTO_FILTERS, Branding.GIF_FILTERS),
         }),
         ("امضا و ویرایش لوگوی داخل عکس", {
-            "description": "این تنظیمات برای درج یا تغییر لوگوی روی عکس است و خود عکس را حذف نمی‌کند.",
+            "description": "در مبدأ، نمونهٔ هر لوگو را با کمترین حاشیه بگذارید. در مقصد، جایگزین آن را در همان شماره بگذارید. "
+                           "مثلاً در حالت «جایگزینی»، لوگوی ۲ مبدأ با لوگوی ۲ مقصد عوض می‌شود. اگر جای ۲ مقصد خالی باشد، "
+                           "فقط لوگوی ۲ مبدأ پاک می‌شود. شماره‌ها با حذف یک فایل جابه‌جا نمی‌شوند. رفتار را در قانون کپی انتخاب کنید.",
             "fields": ("signature", *Branding.LOGO_FIELDS, "logo_position", "apply_logo"),
         }),
     )

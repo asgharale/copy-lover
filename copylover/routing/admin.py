@@ -41,6 +41,8 @@ class CopyRuleAdminForm(forms.ModelForm):
             "source": "کانال کپی را انتخاب کنید. برای هر مقصد یک قانون جدا بسازید.",
             "destination": "کانال کاربر که پیام را دریافت می‌کند.",
             "mode": "«فقط متن» پیام‌های رسانه‌دار را رد می‌کند. برای ارسال متن کپشن بدون فایل، گزینه متن و کپشن را انتخاب کنید.",
+            "logo_action": "در «جایگزینی»، هر لوگوی شناسایی‌شده با لوگوی هم‌شمارهٔ مقصد عوض می‌شود. جای خالی در مقصد یعنی فقط حذف همان لوگو. "
+                           "در «حذف»، همهٔ لوگوهای شناسایی‌شده پاک می‌شوند. در هر دو حالت عکس بدون تطابق دست‌نخورده می‌ماند.",
             "use_llm": "اگر حذف تبلیغات روشن باشد، متن پست‌های عمومی برای تشخیص تبلیغ به سرویس مدل زبانی ارسال می‌شود. برای محتوای خصوصی خاموش کنید.",
         }
 
@@ -210,12 +212,16 @@ class MessageLogAdmin(OwnerScopedAdmin):
     fields = readonly_fields = (
         "log_number", "timestamp", "updated_at", "rule", "source_message_id", "source_label",
         "dest_message_id", "status_badge", "skip_description", "error", "has_media",
-        "is_split", "removed_lines", "logo_matches", "preview",
+        "is_split", "removed_lines", "logo_summary", "preview",
     )
 
     @admin.display(description="شناسهٔ گزارش")
     def log_number(self, obj):
         return obj.pk
+
+    @admin.display(description="نتیجهٔ بررسی لوگو و فایل")
+    def logo_summary(self, obj):
+        return obj.logo_report() or "—"
 
     @admin.display(description="وضعیت", ordering="status")
     def status_badge(self, obj):

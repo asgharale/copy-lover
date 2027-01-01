@@ -11,7 +11,7 @@ In **کانال‌ها**, select **اتصال به مقصد** beside the source.
 - **فقط متن** skips posts containing media. **متن و کپشن، بدون لینک و رسانه** also accepts captions and removes attachments and links.
 - **تغییر کلمات و شکلک‌ها** accepts one literal edit per line. Use `🔴 => 🟢` to replace an icon or a word by itself to remove it. Rule entries override the same source phrases. Replacements run once before adding the prefix and suffix.
 - **متن ابتدای پیام** and **متن انتهای پیام** surround the body with blank lines. An empty suffix uses the destination signature. The link-free mode also cleans the prefix and suffix.
-- Upload up to four reference logos on the source. Choose **حذف** for background reconstruction or **جایگزینی** to place the destination's primary logo over detected regions in photos. Unmatched photos pass through in both modes. The default follows destination branding, which can add a logo even without a match.
+- Upload up to four reference logos on the source. Choose **حذف** to reconstruct the background or **جایگزینی** to use the same numbered destination logo. An empty destination slot removes the matching source logo. Unmatched photos pass through in both modes.
 
 ## Telegram account reader
 
@@ -50,7 +50,7 @@ For Eitaayar destinations, only the first album item is downloaded and sent with
 
 Enable **حذف تبلیغات** and **استفاده از هوش مصنوعی** in the copy rule to classify text with a language model. Configure `GEMINI_API_KEY` and `GEMINI_MODEL`, `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`, or `CUSTOM_BASE_URL`, `CUSTOM_API_KEY`, and `CUSTOM_MODEL` in the server's environment. The rule form shows whether a provider is configured. The worker applies the local checks if the provider is unavailable or its daily budget is exhausted.
 
-Upload up to four reference logos in the source's **برندینگ** section. Upload your logo in the destination's **لوگو** field and turn on **درج لوگو روی تصاویر**. For a matching photo, Copylover fills the detected region from surrounding pixels and places the destination logo there. The quality depends on the background. Photos without a match get the logo at the selected position.
+In **جایگزینی**, slots 1–4 are independent. For example, source 3 uses destination 3 even if slots 1 and 2 are empty. Removing destination 3 leaves only background reconstruction for that match. Use tight crops for references. The result depends on the background. In **طبق تنظیمات کانال مقصد**, enabling **درج لوگو روی تصاویر** applies the same mapping and adds destination logo 1 to unmatched photos if present. **بدون تغییر** disables logo processing.
 
 ## Rubika public channels to Eitaa
 

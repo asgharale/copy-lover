@@ -81,9 +81,6 @@ class CopyRule(TimeStampedModel):
             source_brand = getattr(self.source, "branding", None)
             if not source_brand or not any(source_brand.logo_references()):
                 raise ValidationError({"logo_action": "ابتدا لوگوی مرجع را در کانال مبدأ ثبت کنید."})
-            if self.logo_action == self.LogoAction.REPLACE and not getattr(
-                    getattr(self.destination, "branding", None), "logo", None):
-                raise ValidationError({"logo_action": "ابتدا لوگوی مقصد را ثبت کنید."})
         from platforms.registry import get_client_class
         if self.source_id == self.destination_id:
             raise ValidationError("مبدأ و مقصد نمی‌توانند یکی باشند.")
@@ -176,6 +173,20 @@ class MessageLog(TimeStampedModel):
     logo_matches = models.JSONField("لوگوهای شناسایی‌شده", default=list, blank=True)
     preview = models.CharField("پیش‌نمایش", max_length=400, blank=True)
     review_data = models.JSONField("داده‌های بازبینی", null=True, editable=False)
+
+    def logo_report(self):
+        lines = []
+        for match in self.logo_matches or []:
+            image, slot = match["image"], match["slot"]
+            if match.get("removed_file"):
+                kind = {"gif": "گیف", "sticker": "استیکر"}.get(match["removed_file"], "عکس")
+                lines.append(f"حذف فایل {image} به دلیل تطابق با {kind} نمونهٔ {slot}")
+                continue
+            action = {"removed": "پاک شد", "replaced": f"با لوگوی {slot} مقصد جایگزین شد",
+                      "overlap": "با نمونهٔ دیگر هم‌پوشانی داشت و جداگانه تغییر نکرد"}
+            result = action.get(match.get("action"), "شناسایی شد")
+            lines.append(f"عکس {image}، لوگوی {slot} مبدأ {result} (شباهت {match['score']:.0%})")
+        return "\n".join(lines)
 
     class Meta:
         unique_together = [("rule", "source_message_id")]

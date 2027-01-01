@@ -283,7 +283,8 @@ class RulesSection(Section):
                        optional=True, label="متن انتها"),
         "replacements": Step("replacements", "در هر خط یک تغییر بنویسید، مانند «خبر => گزارش» یا «🔴 => 🟢». برای حذف فقط عبارت را بنویسید.",
                              optional=True, label="کلمات و شکلک‌ها"),
-        "logo_action": Step("logo_action", "با لوگوهای مبدأ چه شود؟", "choice",
+        "logo_action": Step("logo_action", "با لوگوهای مبدأ چه شود؟ در جایگزینی، شماره‌های یکسان جفت می‌شوند. "
+                            "اگر جای مقصد خالی باشد، فقط لوگوی مبدأ پاک می‌شود.", "choice",
                             choices=CopyRule.LogoAction.choices, label="لوگوی عکس"),
         "dedup_policy": Step("dedup_policy", "با خبر تکراری چه شود؟", "choice",
                              choices=list(CopyRule.DedupPolicy.choices), label="خبر تکراری"),
@@ -376,12 +377,7 @@ class LogsSection(Section):
             lines.append(f"خطا: {snippet(o.error, 200)}")
         for r in (o.removed_lines or [])[:5]:
             lines.append(f"✂️ {snippet(r.get('line', ''), 60)} ({r.get('reason')})")
-        for match in o.logo_matches[:8]:
-            if match.get("removed_file"):
-                kind = "گیف" if match["removed_file"] == "gif" else "عکس"
-                lines.append(f"حذف فایل {match['image']} به دلیل تطابق با {kind} نمونهٔ {match['slot']}")
-                continue
-            lines.append(f"🖼 لوگوی {match['slot']} در عکس {match['image']} ({match['score']:.0%})")
+        lines.extend(o.logo_report().splitlines()[:8])
         return "\n".join(lines)
 
     def run_action(self, ctx, obj, action):
