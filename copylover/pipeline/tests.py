@@ -259,9 +259,26 @@ class ChannelAnalysisTests(TestCase):
         call.assert_called_once_with("sendFile", {"chat_id": "-1002", "caption": ""},
                                      files={"file": ("sticker.webp", data, "image/webp")})
 
+    def test_eitaa_filtered_first_photo_keeps_only_caption(self):
+        from platforms.eitaa.external import EitaaClient
+        self.rule.destination.bot.platform = "eitaa"
+        photo = png(Image.new("RGB", (80, 60), "red"))
+        Branding.objects.create(channel=self.source, caption_photo_1=ContentFile(photo, "banner.png"))
+        msg = IncomingMessage("eitaa", "news", "channel", "14", text="خبر", source_mode="eitaa_public",
+                              media_type=MediaType.PHOTO, album=[dict(media_type="photo", file_id="a"),
+                                                               dict(media_type="video", file_id="b")])
+        with (patch("platforms.eitaa.public_preview.download_media",
+                    side_effect=lambda url, output: output.write(photo)) as fetch,
+              patch.object(EitaaClient, "_call", return_value={"message_id": 1}) as send):
+            result = publish(Context(self.rule, msg))
+        self.assertFalse(result.has_media)
+        fetch.assert_called_once()
+        send.assert_called_once_with("sendMessage", {"chat_id": self.destination.external_id, "text": "خبر"})
+
     def test_eitaa_mixed_public_post_through_sendfile(self):
         from platforms.eitaa.external import EitaaClient
         from platforms.eitaa.public_preview import parse_preview
+        self.rule.destination.bot.platform = "eitaa"
         html = """
         <div class="etme_channel_history"><div class="etme_widget_message" data-post="news/13">
           <div class="etme_widget_message_date"><time datetime="2026-01-01T10:00:00Z"></time></div>
@@ -284,10 +301,12 @@ class ChannelAnalysisTests(TestCase):
             return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
 
         with (patch("pipeline.steps.publish.get_client", return_value=EitaaClient("test")),
-              patch("platforms.eitaa.public_preview.download_media", side_effect=download),
+              patch("platforms.eitaa.public_preview.download_media", side_effect=download) as fetch,
               patch("platforms.eitaa.external._http.post", side_effect=post)):
-            publish(Context(self.rule, msg))
-        self.assertEqual(uploads, [("sendFile", "خبر", b"aa"), ("sendFile", "", b"cc")])
+            result = publish(Context(self.rule, msg))
+        self.assertFalse(result.is_split)
+        fetch.assert_called_once()
+        self.assertEqual(uploads, [("sendFile", "خبر", b"aa")])
 
     def test_eitaa_missing_video_does_not_send_signature_or_source_link(self):
         from .runner import format_for_destination

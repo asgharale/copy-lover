@@ -46,7 +46,7 @@ For recurring logo attachments, select **همه** in the rule and open **کان�
 
 For **رد کامل پیام استیکر تبلیغاتی**, upload up to three optional static sticker samples per source. A matching sticker suppresses the entire message, including its caption. Ordinary photos bypass those three samples. Replace an upload or check its clear box and save to remove it.
 
-The Eitaayar adapter sends consecutive files with the caption attached to the first file. Only overflow text is sent separately. Eitaayar's sendFile accepts a single file. Other destinations supporting media groups receive consecutive photos and videos in groups of up to ten. Public downloads follow validated byte ranges. For unavailable videos in an album, the account reader checks the group ID and member order before downloading.
+For Eitaayar destinations, only the first album item is downloaded and sent with the post caption. Remaining items are ignored even if the first file is filtered or unavailable. Only overflow text is sent separately. Other destinations supporting media groups receive consecutive photos and videos in groups of up to ten. Public downloads follow validated byte ranges. For unavailable videos in an album, the account reader checks the group ID and member order before downloading.
 
 Enable **حذف تبلیغات** and **استفاده از هوش مصنوعی** in the copy rule to classify text with a language model. Configure `GEMINI_API_KEY` and `GEMINI_MODEL`, `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`, or `CUSTOM_BASE_URL`, `CUSTOM_API_KEY`, and `CUSTOM_MODEL` in the server's environment. The rule form shows whether a provider is configured. The worker applies the local checks if the provider is unavailable or its daily budget is exhausted.
 

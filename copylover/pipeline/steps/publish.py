@@ -68,14 +68,17 @@ def _batches(items, can_album):
 
 
 def _publish_album_files(ctx, client, chat, stack) -> Published:
+    # Eitaayar has no native albums. Select before fetching or filtering any files.
+    album = ctx.msg.album[:1] if ctx.rule.destination.bot.platform == "eitaa" else ctx.msg.album
     items = []
     reader_ids = {}
     if ctx.msg.source_mode == "eitaa_public" and any(
-            not it.get("file_id") and it["media_type"] == MediaType.VIDEO for it in ctx.msg.album):
+            not it.get("file_id") and it["media_type"] == MediaType.VIDEO for it in album):
         from platforms.eitaa import account
         if account.enabled(ctx.rule.source):
+            # Group verification needs the original membership, even for one selected video.
             reader_ids = async_to_sync(account.album_ids)(ctx.rule.source, ctx.msg.message_id, ctx.msg.album)
-    for index, it in enumerate(ctx.msg.album, start=1):
+    for index, it in enumerate(album, start=1):
         mt = MediaType(it["media_type"])
         name = it.get("file_name")
         stream = None
@@ -87,8 +90,8 @@ def _publish_album_files(ctx, client, chat, stack) -> Published:
         if file is not None:
             items.append(MediaItem(mt, file, name))
     if not items:
-        if ctx.msg.source_mode == "eitaa_public" and any(
-                it["media_type"] == MediaType.VIDEO and not it["file_id"] for it in ctx.msg.album):
+        if ctx.msg.source_mode == "eitaa_public" and not reader_ids and any(
+                it["media_type"] == MediaType.VIDEO and not it["file_id"] for it in album):
             raise Skip("eitaa_media_unavailable")
         return _caption_only(ctx, client, chat)
     text = ctx.text
@@ -112,7 +115,7 @@ def _publish_album_files(ctx, client, chat, stack) -> Published:
             # Retrying the whole job would duplicate delivered files.
             raise PlatformError(f"ارسال آلبوم پس از {delivered} فایل متوقف شد: {exc}", code=400) from exc
         raise
-    return Published(first_id, True, True)                  # several messages: edits are not synced
+    return Published(first_id, True, delivered > 1 or bool(rest) or sent[0].is_split)
 
 
 def publish(ctx) -> Published:

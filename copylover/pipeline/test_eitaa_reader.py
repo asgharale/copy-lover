@@ -11,7 +11,7 @@ from platforms.eitaa import account
 from platforms.eitaa.external import EitaaClient
 from platforms.public_http import fetch_public
 from routing.models import CopyRule
-from .context import Context
+from .context import Context, Skip
 from .steps import filters
 from .steps.publish import publish
 
@@ -73,27 +73,54 @@ class EitaaReaderTests(SimpleTestCase):
             read("bytes 4-7/8", limit=7)
         self.assertEqual(e.exception.code, 413)
 
-    def test_album_app_only_video_recovered_in_order_with_one_caption(self):
+    def test_eitaayar_ignores_missing_second_video_without_using_reader(self):
         items = [dict(media_type="photo", file_id="a"), dict(media_type="video", file_id=None)]
         msg = IncomingMessage("eitaa", "news", "channel", "152194", text="تست", source_mode="eitaa_public",
                               media_type=MediaType.PHOTO, album=items)
+        with (patch.object(account, "_client") as reader,
+              patch("platforms.eitaa.public_preview.download_media", side_effect=lambda url, output: output.write(b"pic")),
+              patch.object(EitaaClient, "_call", return_value={"message_id": 1}) as send):
+            result = publish(Context(self.rule, msg))
+            reader.assert_not_called()
+            send.assert_called_once()
+            self.assertEqual(send.call_args.args, ("sendFile", {"chat_id": "@out", "caption": "تست"}))
+            self.assertFalse(result.is_split)
+            self.assertEqual(len(msg.album), 2)
+
+    @override_settings(EITAA_READER_SESSION_FILE="")
+    def test_unavailable_first_video_never_promotes_next_photo(self):
+        items = [dict(media_type="video", file_id=None), dict(media_type="photo", file_id="b")]
+        msg = IncomingMessage("eitaa", "news", "channel", "42", text="تست", source_mode="eitaa_public",
+                              media_type=MediaType.VIDEO, album=items)
+        with (patch("platforms.eitaa.public_preview.download_media") as fetch,
+              patch.object(EitaaClient, "_call") as send):
+            with self.assertRaisesRegex(Skip, "eitaa_media_unavailable"):
+                publish(Context(self.rule, msg))
+            fetch.assert_not_called()
+            send.assert_not_called()
+
+    def test_eitaayar_recovers_only_first_video_and_verifies_group(self):
+        items = [dict(media_type="video", file_id=None), dict(media_type="photo", file_id="b")]
+        msg = IncomingMessage("eitaa", "news", "channel", "152195", text="تست", source_mode="eitaa_public",
+                              media_type=MediaType.VIDEO, album=items)
         self.post["grouped_id"] = 58
-        photo = dict(self.post, id=152194, media={"photo": {}})
+        photo = dict(self.post, id=152196, media={"photo": {}})
         self.reader.messages.history = AsyncMock(return_value={"messages": [self.post, photo]})
         sent = []
         def send(method, data, files):
             sent.append((data["caption"], files["file"][1].read()))
             return {"message_id": 1}
         with (patch.object(account, "_client", return_value=self.reader),
-              patch("platforms.eitaa.public_preview.download_media", side_effect=lambda url, output: output.write(b"pic")),
+              patch("platforms.eitaa.public_preview.download_media") as fetch,
               patch("pipeline.steps.publish.get_client", return_value=EitaaClient("dummy")),
               patch.object(EitaaClient, "_call", side_effect=send)):
             publish(Context(self.rule, msg))
-            self.assertEqual(sent, [("تست", b"pic"), ("", self.data)])
+            self.assertEqual(sent, [("تست", self.data)])
+            fetch.assert_not_called()
             photo["grouped_id"] = 57
             with self.assertRaises(PlatformError):
                 publish(Context(self.rule, msg))
-            self.assertEqual(len(sent), 2)
+            self.assertEqual(len(sent), 1)
 
     def test_long_album_caption_starts_on_first_file(self):
         items = [dict(media_type="photo", file_id=key) for key in ("one", "two")]
@@ -106,7 +133,7 @@ class EitaaReaderTests(SimpleTestCase):
               patch.object(api, "_call", return_value={"message_id": 1}) as send):
             publish(Context(self.rule, msg))
             self.assertEqual([c.args[1].get("caption", c.args[1].get("text")) for c in send.call_args_list],
-                             ["12345", "", "6789"])
+                             ["12345", "6789"])
 
     def test_expired_public_video_url_restarts_on_account_before_upload(self):
         msg = IncomingMessage("eitaa", "news", "channel", "152195", text="test", source_mode="eitaa_public",
